@@ -15,4 +15,11 @@ flag {
     description: "Whether to enable detection of keepalive wakelock abuse"
     bug: "412696000"
 }
+
+flag {
+    name: "nfc_transceive"
+    namespace: "responsible_apis"
+    description: "Whether to enable NFC transceive instrumentation"
+    bug: "484768588"
+}
 # keep-sorted end
