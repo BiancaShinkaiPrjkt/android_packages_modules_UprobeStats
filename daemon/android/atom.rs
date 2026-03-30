@@ -5,8 +5,8 @@ use statslog_uprobestats::{
     android_graphics_bitmap_allocated, android_graphics_bitmap_allocation_snapshot,
     android_graphics_bitmap_scaled, bind_service_locked_with_bal_flags_reported,
     bind_service_locked_with_bal_flags_uids_reported, disabled_launcher_activity_uids_reported,
-    set_component_enabled_setting_reported, uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled,
-    uprobe_stats_internal_error,
+    set_component_enabled_setting_reported, suspicious_wakelock_behavior_reported,
+    uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled, uprobe_stats_internal_error,
 };
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 
@@ -46,6 +46,12 @@ pub fn bpf_program_path_to_enum(path: &str) -> Result<uprobe_stats_bpf_attached:
         "prog_GenericInstrumentation_uprobe_call_timestamp" => {
             ProgGenericInstrumentationUprobeCallTimestamp
         }
+        "prog_KeepAlive_uprobe_acquire_wake_lock_internal" => {
+            ProgKeepaliveUprobeAcquireWakeLockInternal
+        }
+        "prog_KeepAlive_uprobe_release_wake_lock_internal" => {
+            ProgKeepaliveUprobeReleaseWakeLockInternal
+        }
         _ => {
             error!("Unspecified program_path filename: {}", filename);
             UprobeStatsBpfProgramUnspecified
@@ -75,6 +81,7 @@ pub fn bpf_map_path_to_enum(map_path: &str) -> Result<uprobe_stats_bpf_map_polle
         "map_GenericInstrumentation_call_timestamp_buf" => {
             BpfMapPathGenericInstrumentationCallTimestampBuf
         }
+        "map_KeepAlive_output_buf" => BpfMapPathKeepaliveOutputBuf,
         _ => {
             error!("Unspecified map_path filename: {}", filename);
             UprobeStatsBpfMapPathUnspecified
@@ -285,8 +292,44 @@ impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
                 convert_to_snapshot_type_enum(snapshot_type),
                 &activity_name,
             ),
+            CodegenAtom::SuspiciousWakelockBehaviorReported { behavior_type, uid, flags, tag } => {
+                suspicious_wakelock_behavior_reported::stats_write(
+                    convert_to_behavior_type_enum(behavior_type),
+                    uid,
+                    convert_to_wake_lock_level_enum(flags),
+                    &tag,
+                )
+            }
         }
         .map_err(|e| anyhow!(e))
+    }
+}
+
+fn convert_to_wake_lock_level_enum(flags: i32) -> suspicious_wakelock_behavior_reported::Flags {
+    // We only preserve the lowest 16 bits for the level since the upper 16 bits are flags.
+    match flags & 0xFFFF {
+        1 => suspicious_wakelock_behavior_reported::Flags::PartialWakeLock,
+        6 => suspicious_wakelock_behavior_reported::Flags::ScreenDimWakeLock,
+        10 => suspicious_wakelock_behavior_reported::Flags::ScreenBrightWakeLock,
+        26 => suspicious_wakelock_behavior_reported::Flags::FullWakeLock,
+        32 => suspicious_wakelock_behavior_reported::Flags::ProximityScreenOffWakeLock,
+        64 => suspicious_wakelock_behavior_reported::Flags::DozeWakeLock,
+        128 => suspicious_wakelock_behavior_reported::Flags::DrawWakeLock,
+        256 => suspicious_wakelock_behavior_reported::Flags::ScreenTimeoutOverrideWakeLock,
+        512 => suspicious_wakelock_behavior_reported::Flags::PartialSleepWakeLock,
+        _ => suspicious_wakelock_behavior_reported::Flags::PartialWakeLock, // Default fallback
+    }
+}
+
+fn convert_to_behavior_type_enum(
+    behavior_type: i32,
+) -> suspicious_wakelock_behavior_reported::BehaviorType {
+    match behavior_type {
+        1 => suspicious_wakelock_behavior_reported::BehaviorType::BehaviorTypeHighFrequencyAcquisition,
+        2 => suspicious_wakelock_behavior_reported::BehaviorType::BehaviorTypeMultipleSimultaneousLocks,
+        3 => suspicious_wakelock_behavior_reported::BehaviorType::BehaviorTypeLongHeldLock,
+        4 => suspicious_wakelock_behavior_reported::BehaviorType::BehaviorTypeCyclingWakelocks,
+        _ => suspicious_wakelock_behavior_reported::BehaviorType::BehaviorTypeUnspecified,
     }
 }
 

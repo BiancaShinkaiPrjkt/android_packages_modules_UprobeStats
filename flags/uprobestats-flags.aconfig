@@ -8,4 +8,11 @@ flag {
     description: "Whether to enable instrumentation of a11y services self-granting runtime permission"
     bug: "427180586"
 }
+
+flag {
+    name: "keepalive_wakelock_abuse"
+    namespace: "uprobestats"
+    description: "Whether to enable detection of keepalive wakelock abuse"
+    bug: "412696000"
+}
 # keep-sorted end

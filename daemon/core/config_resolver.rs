@@ -408,6 +408,8 @@ fn is_bpf_file_enabled(bpf_prog_or_map_name: &str) -> bool {
         uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
     } else if bpf_prog_or_map_name.contains("Accessibility") {
         uprobestats_flags_rust::a11y_runtime_permission()
+    } else if bpf_prog_or_map_name.contains("KeepAlive") {
+        uprobestats_flags_rust::keepalive_wakelock_abuse()
     } else {
         true
     }

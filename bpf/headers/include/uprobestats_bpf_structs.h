@@ -157,4 +157,14 @@ struct AccessibilityEvent {
   int code; // a11y service connection
 };
 
+struct KeepAliveEvent {
+  unsigned long timestamp_ns; // Both variants
+  uint32_t variant; // 1 == acquire_wake_lock, 2 == release_wake_lock
+  int32_t flags; // Variant 1 only
+  char tag[MAX_STRING_LENGTH]; // Variant 1 only
+  char package_name[MAX_STRING_LENGTH]; // Variant 1 only
+  int uid; // Variant 1 only (0 for Variant 2)
+  uint64_t lock_address; // Both variants (used to correlate acquire and release)
+};
+
 __END_DECLS

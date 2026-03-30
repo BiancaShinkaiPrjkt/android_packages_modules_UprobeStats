@@ -108,6 +108,12 @@ pub enum CodegenAtom {
         snapshot_type: i32,
         activity_name: String,
     },
+    SuspiciousWakelockBehaviorReported {
+        behavior_type: i32,
+        uid: i32,
+        flags: i32,
+        tag: String,
+    },
 }
 
 #[cfg(test)]

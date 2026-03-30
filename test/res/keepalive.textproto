@@ -1,0 +1,22 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+    probe_configs {
+        bpf_name: "prog_KeepAlive_uprobe_acquire_wake_lock_internal"
+        fully_qualified_class_name: "com.android.server.power.PowerManagerService"
+        method_name: "acquireWakeLockInternal"
+        fully_qualified_parameters: ["android.os.IBinder", "int", "int", "java.lang.String", "java.lang.String", "android.os.WorkSource", "java.lang.String", "int", "int", "android.os.IWakeLockCallback"]
+    }
+    probe_configs {
+        bpf_name: "prog_KeepAlive_uprobe_release_wake_lock_internal"
+        fully_qualified_class_name: "com.android.server.power.PowerManagerService"
+        method_name: "releaseWakeLockInternal"
+        fully_qualified_parameters: ["android.os.IBinder", "int"]
+    }
+    bpf_maps: [
+        "map_KeepAlive_output_buf"
+    ]
+    target_process_name: "system_server"
+    duration_seconds: 60
+}

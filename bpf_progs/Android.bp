@@ -55,3 +55,10 @@ bpf {
     include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
     sub_dir: "uprobestats",
 }
+
+bpf {
+    name: "KeepAlive.o",
+    srcs: ["KeepAlive.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}

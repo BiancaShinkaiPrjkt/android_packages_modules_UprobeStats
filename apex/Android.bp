@@ -55,6 +55,7 @@ apex {
         "DisruptiveApp.o",
         "Binder.o",
         "Accessibility.o",
+        "KeepAlive.o",
     ] + select(product_variable("debuggable"), {
         true: [
             "ArtTest.o",
