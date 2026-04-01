@@ -16,6 +16,7 @@
 
 #include <bpf_helpers.h>
 #include <linux/bpf.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,8 +43,14 @@ DEFINE_BPF_PROG("uprobe/acquire_wake_lock_internal", AID_UPROBESTATS,
   int32_t flags = (int32_t)ctx->regs[4];
   output->flags = flags;
 
-  recordStringArg(ctx, MAX_STRING_LENGTH, 3, output->tag);
-  recordStringArg(ctx, MAX_STRING_LENGTH, 4, output->package_name);
+  int ret = 0;
+  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 3, output->tag);
+  if (ret < 0)
+    goto out;
+
+  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 4, output->package_name);
+  if (ret < 0)
+    goto out;
 
   // TODO(b/496184391): Handle WorkSource to get the correct delegated uid.
   //
@@ -52,12 +59,16 @@ DEFINE_BPF_PROG("uprobe/acquire_wake_lock_internal", AID_UPROBESTATS,
   // arguments all of which are 4 bytes each. Therefore the offset is
   // 12 + 7 * 4 = 40.
   int32_t uid;
-  bpf_probe_read_user(&uid, sizeof(uid), (void*)(ctx->sp + 40));
+  ret = bpf_probe_read_user(&uid, sizeof(uid), (void*)(ctx->sp + 40));
+  if (ret < 0)
+    goto out;
   output->uid = uid;
+
   output->lock_address = (uint64_t)ctx->regs[2];
 
+out:
+  output->error_code = ret;
   bpf_output_buf_submit(output);
-
   return 0;
 }
 
@@ -81,6 +92,7 @@ DEFINE_BPF_PROG("uprobe/release_wake_lock_internal", AID_UPROBESTATS,
   output->package_name[0] = '\0';
 
   output->lock_address = (uint64_t)ctx->regs[2];
+  output->error_code = 0;
 
   bpf_output_buf_submit(output);
 

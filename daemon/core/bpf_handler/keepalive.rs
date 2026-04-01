@@ -2,6 +2,7 @@ use crate::{
     atom::{AtomWriter, CodegenAtom},
     bpf_handler::Handler,
     config_resolver::ResolvedTask,
+    error::UprobeStatsError,
     string::bytes_as_str,
 };
 use anyhow::{bail, Result};
@@ -233,6 +234,10 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
     type T = KeepAliveEvent;
 
     fn on_item(&mut self, _task: &ResolvedTask, data: &KeepAliveEvent) -> Result<()> {
+        if data.error_code < 0 {
+            return Err(UprobeStatsError::BpfProgramError(data.error_code.into()).into());
+        }
+
         // Early filtering to avoid string allocations and processing overhead
         if data.variant == VARIANT_ACQUIRE {
             // Filter out system apps for Acquire events.
@@ -259,6 +264,18 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
 
         let package_name = bytes_as_str(&data.package_name)?;
         let tag = bytes_as_str(&data.tag)?;
+
+        if data.variant == VARIANT_ACQUIRE {
+            let pkg_empty = package_name.is_empty();
+            let tag_empty = tag.is_empty();
+            if pkg_empty && tag_empty {
+                return Err(UprobeStatsError::BpfDataInvalid(3).into());
+            } else if pkg_empty {
+                return Err(UprobeStatsError::BpfDataInvalid(1).into());
+            } else if tag_empty {
+                return Err(UprobeStatsError::BpfDataInvalid(2).into());
+            }
+        }
 
         debug!(
             "KeepAliveEvent: uid: {}, variant: {}, lock_address: {}, tag: {}, package_name: {}, flags: {}",
@@ -376,6 +393,7 @@ mod tests {
         package_name: &str,
     ) -> KeepAliveEvent {
         KeepAliveEvent {
+            error_code: 0,
             variant,
             uid,
             flags,
@@ -906,6 +924,117 @@ mod tests {
 
         // Should not trigger any alerts
         assert_eq!(handler.writer.written.len(), 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn keepalive_event_with_error_bails() -> Result<()> {
+        let writer = TestAtomWriter::<CodegenAtom>::default();
+        let mut handler = KeepAliveHandler { writer, ..Default::default() };
+        let task = create_dummy_task();
+
+        let data = KeepAliveEvent {
+            error_code: -1,
+            ..create_keep_alive_event(
+                VARIANT_ACQUIRE,
+                FIRST_APPLICATION_UID + 1,
+                1,
+                1000,
+                1234,
+                "tag",
+                "pkg",
+            )
+        };
+
+        let result = handler.on_item(&task, &data);
+        assert!(matches!(
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
+            Some(UprobeStatsError::BpfProgramError(-1))
+        ));
+        assert!(handler.writer.written.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn keepalive_event_empty_fields_fail() -> Result<()> {
+        let writer = TestAtomWriter::<CodegenAtom>::default();
+        let mut handler = KeepAliveHandler { writer, ..Default::default() };
+        let task = create_dummy_task();
+
+        // empty package_name
+        let data = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            FIRST_APPLICATION_UID + 1,
+            1,
+            1000,
+            1234,
+            "tag",
+            "",
+        );
+        let result = handler.on_item(&task, &data);
+        assert!(matches!(
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
+            Some(UprobeStatsError::BpfDataInvalid(1))
+        ));
+
+        // empty tag
+        let data = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            FIRST_APPLICATION_UID + 1,
+            1,
+            1000,
+            1234,
+            "",
+            "pkg",
+        );
+        let result = handler.on_item(&task, &data);
+        assert!(matches!(
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
+            Some(UprobeStatsError::BpfDataInvalid(2))
+        ));
+
+        // empty tag and package_name
+        let data = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            FIRST_APPLICATION_UID + 1,
+            1,
+            1000,
+            1234,
+            "",
+            "",
+        );
+        let result = handler.on_item(&task, &data);
+        assert!(matches!(
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
+            Some(UprobeStatsError::BpfDataInvalid(3))
+        ));
+
+        Ok(())
+    }
+
+    #[test]
+    fn keepalive_event_empty_fields_variant_release_succeed() -> Result<()> {
+        let writer = TestAtomWriter::<CodegenAtom>::default();
+        let mut handler = KeepAliveHandler { writer, ..Default::default() };
+        let task = create_dummy_task();
+
+        // We need an active lock to be tracked so that we don't bail out early
+        // on variant release for an untracked lock.
+        let acquire_data = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            FIRST_APPLICATION_UID + 1,
+            1,
+            1000,
+            1234,
+            "tag",
+            "pkg",
+        );
+        handler.on_item(&task, &acquire_data)?;
+
+        // empty tag and package_name for release
+        let release_data = create_keep_alive_event(VARIANT_RELEASE, 0, 1, 2000, 1234, "", "");
+        assert!(handler.on_item(&task, &release_data).is_ok());
 
         Ok(())
     }

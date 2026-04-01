@@ -158,6 +158,7 @@ struct AccessibilityEvent {
 };
 
 struct KeepAliveEvent {
+  int error_code;
   unsigned long timestamp_ns; // Both variants
   uint32_t variant; // 1 == acquire_wake_lock, 2 == release_wake_lock
   int32_t flags; // Variant 1 only
