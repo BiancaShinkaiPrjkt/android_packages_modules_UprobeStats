@@ -212,7 +212,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
             })?;
 
             if let Err(e) = uprobe_stats_bpf_attached::stats_write(
-                bpf_program_path_to_enum(&probe.bpf_program_path)?,
+                bpf_program_path_to_enum(&probe.bpf_program_path),
                 &probe.method_descriptor.fully_qualified_class_name,
                 &probe.method_descriptor.method_name,
                 &task.resolved_process.name,

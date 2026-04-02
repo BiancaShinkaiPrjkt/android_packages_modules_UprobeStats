@@ -97,7 +97,7 @@ where
                 new_state,
                 calling_package_name: calling_package_name.to_string(),
                 is_launcher_activity,
-            })?;
+            });
         }
         if is_launcher_activity && !calling_package_name.is_empty() {
             let calling_uid = if calling_package_name == "shell" {
@@ -112,7 +112,7 @@ where
             self.writer.write(CodegenAtom::DisabledLauncherActivityUidsReported {
                 calling_uid,
                 disabled_activity_uid,
-            })?;
+            });
         }
         Ok(is_launcher_activity)
     }
@@ -248,7 +248,7 @@ where
                 intent_action: intent_action.to_string(),
                 intent_component_name_package: intent_component_name_package.to_string(),
                 intent_component_name_class: intent_component_name_class.to_string(),
-            })?;
+            });
         }
 
         let binder_package = calling_package;
@@ -263,7 +263,7 @@ where
             self.writer.write(CodegenAtom::BindServiceLockedWithBalFlagsUidsReported {
                 binder_uid,
                 bindee_uid,
-            })?;
+            });
         }
 
         Ok(())

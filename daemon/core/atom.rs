@@ -1,10 +1,9 @@
 //! Abstraction for dealing with statsd atoms.
-use anyhow::Result;
 
 /// Trait for something that can write atoms. Implemented by statsd libraries, abstracted for tests.
 pub trait AtomWriter<A> {
     /// Write the atom to its destination.
-    fn write(&mut self, atom: A) -> Result<()>;
+    fn write(&mut self, atom: A);
 }
 
 /// An unstructured atom is one that doesn't have a compile-time defined structure, and is
@@ -130,9 +129,8 @@ pub mod test {
     }
 
     impl<A> AtomWriter<A> for TestAtomWriter<A> {
-        fn write(&mut self, atom: A) -> Result<()> {
+        fn write(&mut self, atom: A) {
             self.written.push(atom);
-            Ok(())
         }
     }
 }

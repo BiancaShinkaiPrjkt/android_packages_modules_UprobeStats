@@ -127,7 +127,7 @@ impl<A: AtomWriter<CodegenAtom>> KeepAliveHandler<A> {
                     uid: event.uid,
                     flags: event.flags,
                     tag: event.tag.clone(),
-                })?;
+                });
 
                 state.reported_high_freq = true;
             }
@@ -168,7 +168,7 @@ impl<A: AtomWriter<CodegenAtom>> KeepAliveHandler<A> {
                                 uid: event.uid,
                                 flags: event.flags,
                                 tag: event.tag.clone(),
-                            })?;
+                            });
 
                             state.reported_cycling = true;
                         }
@@ -197,7 +197,7 @@ impl<A: AtomWriter<CodegenAtom>> KeepAliveHandler<A> {
                 uid: event.uid,
                 flags: event.flags,
                 tag: event.tag.clone(),
-            })?;
+            });
 
             state.reported_concurrent = true;
         }
@@ -342,7 +342,7 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
                         uid: acq_event.uid,
                         flags: acq_event.flags,
                         tag: acq_event.tag.clone(),
-                    })?;
+                    });
                 }
             }
         }

@@ -1,5 +1,4 @@
 //! StatsD atom helpers.
-use anyhow::{anyhow, bail, Result};
 use log::error;
 use statslog_uprobestats::{
     android_graphics_bitmap_allocated, android_graphics_bitmap_allocation_snapshot,
@@ -11,12 +10,11 @@ use statslog_uprobestats::{
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 
 /// We don't want to log strings to statsd, so we convert the path to an enum.
-pub fn bpf_program_path_to_enum(path: &str) -> Result<uprobe_stats_bpf_attached::BpfProgram> {
+pub fn bpf_program_path_to_enum(path: &str) -> uprobe_stats_bpf_attached::BpfProgram {
     use uprobe_stats_bpf_attached::BpfProgram::*;
-    let Some(filename) = path.rsplit('/').next() else {
-        bail!("Failed to extract filename from path: {path}")
-    };
-    Ok(match filename {
+    // If the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
+    let filename = path.rsplit('/').next().expect("Failed to extract filename from path: {path}");
+    match filename {
         "prog_Accessibility_uprobe_accessibility_service_connection" => {
             ProgAccessibilityUprobeAccessibilityServiceConnection
         }
@@ -56,16 +54,16 @@ pub fn bpf_program_path_to_enum(path: &str) -> Result<uprobe_stats_bpf_attached:
             error!("Unspecified program_path filename: {}", filename);
             UprobeStatsBpfProgramUnspecified
         }
-    })
+    }
 }
 
 /// We don't want to log strings to statsd, so we convert the path to an enum.
-pub fn bpf_map_path_to_enum(map_path: &str) -> Result<uprobe_stats_bpf_map_polled::MapPath> {
+pub fn bpf_map_path_to_enum(map_path: &str) -> uprobe_stats_bpf_map_polled::MapPath {
     use uprobe_stats_bpf_map_polled::MapPath::*;
-    let Some(filename) = map_path.rsplit('/').next() else {
-        bail!("Failed to extract filename from map_path: {map_path}")
-    };
-    Ok(match filename {
+    // If the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
+    let filename =
+        map_path.rsplit('/').next().expect("Failed to extract filename from map_path: {map_path}");
+    match filename {
         "map_Accessibility_output_buf" => BpfMapPathAccessibilityOutputBuf,
         "map_Binder_output_buf" => BpfMapPathBinderOutputBuf,
         "map_BitmapAllocation_output" => BpfMapPathBitmapAllocationOutput,
@@ -86,7 +84,7 @@ pub fn bpf_map_path_to_enum(map_path: &str) -> Result<uprobe_stats_bpf_map_polle
             error!("Unspecified map_path filename: {}", filename);
             UprobeStatsBpfMapPathUnspecified
         }
-    })
+    }
 }
 
 /// Unfortunate that this needs to exist.
@@ -185,17 +183,11 @@ pub fn write_internal_error(
 ) {
     use uprobe_stats_internal_error::{BpfProgram, MapPath};
     let bpf_program_enum = match bpf_program_path {
-        Some(path) => {
-            // unwrap because if the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
-            to_internal_error_bpf_attached_program(bpf_program_path_to_enum(path).unwrap())
-        }
+        Some(path) => to_internal_error_bpf_attached_program(bpf_program_path_to_enum(path)),
         None => BpfProgram::UprobeStatsBpfProgramUnspecified,
     };
     let map_path_enum = match bpf_map_path {
-        Some(path) => {
-            // unwrap because if the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
-            to_internal_error_bpf_map_polled_path(bpf_map_path_to_enum(path).unwrap())
-        }
+        Some(path) => to_internal_error_bpf_map_polled_path(bpf_map_path_to_enum(path)),
         None => MapPath::UprobeStatsBpfMapPathUnspecified,
     };
 
@@ -213,8 +205,8 @@ pub fn write_internal_error(
 #[derive(Default)]
 pub(crate) struct CodegenAtomWriter {}
 impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
-    fn write(&mut self, atom: CodegenAtom) -> Result<()> {
-        match atom {
+    fn write(&mut self, atom: CodegenAtom) {
+        if let Err(e) = match atom {
             CodegenAtom::SetComponentEnabledSettingReported {
                 package_name,
                 class_name,
@@ -300,8 +292,9 @@ impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
                     &tag,
                 )
             }
+        } {
+            error!("Failed to write codegen atom: {:?}", e);
         }
-        .map_err(|e| anyhow!(e))
     }
 }
 

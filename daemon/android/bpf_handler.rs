@@ -107,7 +107,7 @@ fn poll_loop_generic<H: Handler + Default>(
     }
     handler.on_finished()?;
 
-    let path_enum = bpf_map_path_to_enum(map_path)?;
+    let path_enum = bpf_map_path_to_enum(map_path);
     if let Err(e) = uprobe_stats_bpf_map_polled::stats_write(
         path_enum,
         duration.as_millis().try_into()?,

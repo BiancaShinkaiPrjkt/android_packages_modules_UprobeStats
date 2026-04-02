@@ -97,7 +97,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
                     )),
                 ],
             };
-            self.writer.write(atom)?;
+            self.writer.write(atom);
             trace!("wrote atom {ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT} for permission {permission_name}");
         }
         Ok(())

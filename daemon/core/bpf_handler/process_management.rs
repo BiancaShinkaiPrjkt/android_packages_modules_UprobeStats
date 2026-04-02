@@ -46,7 +46,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for SetUidTempAllowlistStat
                 Field::new(Value::Bool(data.onAllowlist)),
             ],
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
         debug!("successfully wrote atom id: {atom_id}");
 
         Ok(())
@@ -96,7 +96,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler
                 Field::new(Value::Int32(data.calling_uid)),
             ],
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
         debug!("successfully wrote atom id: {atom_id}");
 
         Ok(())

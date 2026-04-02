@@ -33,7 +33,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV0<C>
             width: data.width.try_into()?,
             height: data.height.try_into()?,
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
         Ok(())
     }
 }
@@ -85,7 +85,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     uid: metadata.uid,
                     width: metadata.width,
                     height: metadata.height,
-                })?;
+                });
                 self.bitmaps.insert(data.native_ptr as u64, metadata);
                 let bitmap_size: i64 = data.bitmap_size.try_into()?;
                 self.current_total_bitmap_size += bitmap_size;
@@ -115,7 +115,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     pixel_storage_type: data.pixel_storage_type.try_into()?,
                     activity_name: self.activity_name.clone(),
                 };
-                self.codegen_writer.write(atom)?;
+                self.codegen_writer.write(atom);
                 Ok(())
             }
             _ => Ok(()),
@@ -137,7 +137,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     snapshot_type: 1, // SnapshotTypeMaxAllocationSize
                     activity_name: metadata.activity_name.clone(),
                 };
-                self.codegen_writer.write(atom)?;
+                self.codegen_writer.write(atom);
             }
         }
         {
@@ -152,7 +152,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     snapshot_type: 2, // SnapshotTypeRandomSample
                     activity_name: metadata.activity_name.clone(),
                 };
-                self.codegen_writer.write(atom)?;
+                self.codegen_writer.write(atom);
             }
             Ok(())
         }

@@ -52,7 +52,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for JitHandler<A> {
                 Field::new(Value::Int64(string_to_i64_hash(calling_package))),
             ],
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
 
         debug!("successfully wrote atom id: {atom_id}");
         Ok(())
@@ -115,7 +115,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for AotHandler<A> {
                 Field::new(Value::Int64(string_to_i64_hash(reason))),
             ],
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
 
         debug!("successfully wrote atom id: {atom_id}");
         Ok(())

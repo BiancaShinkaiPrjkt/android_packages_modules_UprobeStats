@@ -111,7 +111,8 @@ where
                 AtomFieldPosition::UNKNOWN => bail!("Unknown atom field position"),
             })
             .collect::<Result<Vec<_>>>()?;
-        self.atom_writer.write(UnstructuredAtom { atom_id, fields })
+        self.atom_writer.write(UnstructuredAtom { atom_id, fields });
+        Ok(())
     }
 
     fn enqueue_event(

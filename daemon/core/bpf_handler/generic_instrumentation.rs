@@ -43,7 +43,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for CallTimestampHandler<A>
                 Field::new(Value::Int64(data.timestampNs as i64)),
             ],
         };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
         debug!("successfully wrote atom id: {atom_id}");
         Ok(())
     }
@@ -94,7 +94,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for CallResultHandler<A> {
         }
 
         let atom = UnstructuredAtom { atom_id: atom_id.try_into()?, fields };
-        self.writer.write(atom)?;
+        self.writer.write(atom);
         debug!("successfully wrote atom id: {atom_id}");
 
         Ok(())
