@@ -157,3 +157,323 @@ where
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::test::TestAtomWriter;
+    use crate::atom::{CodegenAtom, UprobeStatsInternalErrorType};
+    use crate::config_resolver::{ResolvedProcess, ResolvedTask};
+    use anyhow::anyhow;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct TestBpfRingBuffer<T> {
+        keep_running: Arc<AtomicBool>,
+        results: Vec<Result<Vec<T>>>,
+    }
+
+    impl<T> BpfRingBufferReader<T> for TestBpfRingBuffer<T> {
+        fn poll(&mut self, _timeout_ms: i32) -> Result<Vec<T>> {
+            if self.results.is_empty() {
+                self.keep_running.store(false, Ordering::Relaxed);
+                return Ok(vec![]);
+            }
+            self.results.remove(0)
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TestErrorType {
+        None,
+        ProgramError(i64),
+        DataInvalid(i64),
+        Generic,
+    }
+
+    struct TestHandler<'a> {
+        items_received: &'a mut Vec<i32>,
+        finished_called: &'a mut bool,
+        error_to_return: TestErrorType,
+    }
+
+    // SAFETY: This is a test, only a test.
+    unsafe impl<'a> Handler for TestHandler<'a> {
+        const MAP: BpfMap = BpfMap::ArtTestOutputBufJit;
+        const PROG: Option<BpfProgram> = Some(BpfProgram::ArtTestStartActivityAsUser);
+        type T = i32;
+
+        fn on_item(&mut self, _task: &ResolvedTask, data: &Self::T) -> Result<()> {
+            match self.error_to_return {
+                TestErrorType::None => {
+                    self.items_received.push(*data);
+                    Ok(())
+                }
+                TestErrorType::ProgramError(point) => {
+                    Err(anyhow!(UprobeStatsError::BpfProgramError(point)))
+                }
+                TestErrorType::DataInvalid(point) => {
+                    Err(anyhow!(UprobeStatsError::BpfDataInvalid(point)))
+                }
+                TestErrorType::Generic => Err(anyhow!("generic error")),
+            }
+        }
+
+        fn on_finished(&mut self) -> Result<()> {
+            *self.finished_called = true;
+            Ok(())
+        }
+    }
+
+    struct TestAtomWriterRef<'a>(&'a mut TestAtomWriter<CodegenAtom>);
+    impl<'a> AtomWriter<CodegenAtom> for TestAtomWriterRef<'a> {
+        fn write(&mut self, atom: CodegenAtom) {
+            self.0.write(atom);
+        }
+    }
+
+    fn create_test_task() -> ResolvedTask {
+        ResolvedTask {
+            id: 123,
+            duration: Duration::from_secs(10),
+            resolved_process: ResolvedProcess { pid: 1, uid: 0, name: "test".to_string() },
+            bpf_maps: HashSet::new(),
+            statsd_logging_config: None,
+            resolved_probes: vec![],
+        }
+    }
+
+    #[test]
+    fn poll_loop_success() {
+        let keep_running = Arc::new(AtomicBool::new(true));
+        let ring_buffer = TestBpfRingBuffer {
+            keep_running: keep_running.clone(),
+            results: vec![Ok(vec![1, 2]), Ok(vec![3])],
+        };
+        let mut items_received = vec![];
+        let mut finished_called = false;
+        let handler = TestHandler {
+            items_received: &mut items_received,
+            finished_called: &mut finished_called,
+            error_to_return: TestErrorType::None,
+        };
+        let mut writer = TestAtomWriter::default();
+        let task = create_test_task();
+
+        let result = poll_loop(
+            ring_buffer,
+            &task,
+            handler,
+            TestAtomWriterRef(&mut writer),
+            Duration::from_secs(10),
+            keep_running,
+        );
+
+        assert!(result.is_ok());
+        assert!(finished_called);
+        assert_eq!(items_received, vec![1, 2, 3]);
+        assert_eq!(writer.written.len(), 1);
+        match &writer.written[0] {
+            CodegenAtom::UprobeStatsBpfMapPolled {
+                bpf_map,
+                duration_millis,
+                total_events,
+                task_id,
+            } => {
+                assert_eq!(*bpf_map, BpfMap::ArtTestOutputBufJit);
+                assert_eq!(*duration_millis, 10000);
+                assert_eq!(*total_events, 3);
+                assert_eq!(*task_id, 123);
+            }
+            _ => panic!("Expected UprobeStatsBpfMapPolled"),
+        }
+    }
+
+    #[test]
+    fn poll_loop_buffer_error() {
+        let keep_running = Arc::new(AtomicBool::new(true));
+        let ring_buffer = TestBpfRingBuffer {
+            keep_running: keep_running.clone(),
+            results: vec![Err(anyhow!("poll error"))],
+        };
+        let mut items_received = vec![];
+        let mut finished_called = false;
+        let handler = TestHandler {
+            items_received: &mut items_received,
+            finished_called: &mut finished_called,
+            error_to_return: TestErrorType::None,
+        };
+        let mut writer = TestAtomWriter::default();
+        let task = create_test_task();
+
+        let result = poll_loop(
+            ring_buffer,
+            &task,
+            handler,
+            TestAtomWriterRef(&mut writer),
+            Duration::from_secs(10),
+            keep_running,
+        );
+
+        assert!(result.is_err());
+        assert!(!finished_called);
+        assert!(items_received.is_empty());
+        assert_eq!(writer.written.len(), 1);
+        match &writer.written[0] {
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program,
+                bpf_map,
+                failure_point,
+            } => {
+                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfRingBufferPollFailed);
+                assert_eq!(*task_id, 123);
+                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(*failure_point, 0);
+            }
+            _ => panic!("Expected UprobeStatsInternalError"),
+        }
+    }
+
+    #[test]
+    fn poll_loop_handler_bpf_program_error() {
+        let keep_running = Arc::new(AtomicBool::new(true));
+        let ring_buffer =
+            TestBpfRingBuffer { keep_running: keep_running.clone(), results: vec![Ok(vec![1])] };
+        let mut items_received = vec![];
+        let mut finished_called = false;
+        let handler = TestHandler {
+            items_received: &mut items_received,
+            finished_called: &mut finished_called,
+            error_to_return: TestErrorType::ProgramError(42),
+        };
+        let mut writer = TestAtomWriter::default();
+        let task = create_test_task();
+
+        let result = poll_loop(
+            ring_buffer,
+            &task,
+            handler,
+            TestAtomWriterRef(&mut writer),
+            Duration::from_secs(10),
+            keep_running,
+        );
+
+        assert!(result.is_err());
+        assert!(!finished_called);
+        assert!(items_received.is_empty());
+        assert_eq!(writer.written.len(), 1);
+        match &writer.written[0] {
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program,
+                bpf_map,
+                failure_point,
+            } => {
+                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfProgramError);
+                assert_eq!(*task_id, 123);
+                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(*failure_point, 42);
+            }
+            _ => panic!("Expected UprobeStatsInternalError"),
+        }
+    }
+
+    #[test]
+    fn poll_loop_handler_bpf_data_invalid() {
+        let keep_running = Arc::new(AtomicBool::new(true));
+        let ring_buffer =
+            TestBpfRingBuffer { keep_running: keep_running.clone(), results: vec![Ok(vec![1])] };
+        let mut items_received = vec![];
+        let mut finished_called = false;
+        let handler = TestHandler {
+            items_received: &mut items_received,
+            finished_called: &mut finished_called,
+            error_to_return: TestErrorType::DataInvalid(99),
+        };
+        let mut writer = TestAtomWriter::default();
+        let task = create_test_task();
+
+        let result = poll_loop(
+            ring_buffer,
+            &task,
+            handler,
+            TestAtomWriterRef(&mut writer),
+            Duration::from_secs(10),
+            keep_running,
+        );
+
+        assert!(result.is_err());
+        assert!(!finished_called);
+        assert!(items_received.is_empty());
+        assert_eq!(writer.written.len(), 1);
+        match &writer.written[0] {
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program,
+                bpf_map,
+                failure_point,
+            } => {
+                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfRingBufferDataInvalid);
+                assert_eq!(*task_id, 123);
+                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(*failure_point, 99);
+            }
+            _ => panic!("Expected UprobeStatsInternalError"),
+        }
+    }
+
+    #[test]
+    fn poll_loop_handler_generic_error() {
+        let keep_running = Arc::new(AtomicBool::new(true));
+        let ring_buffer =
+            TestBpfRingBuffer { keep_running: keep_running.clone(), results: vec![Ok(vec![1])] };
+        let mut items_received = vec![];
+        let mut finished_called = false;
+        let handler = TestHandler {
+            items_received: &mut items_received,
+            finished_called: &mut finished_called,
+            error_to_return: TestErrorType::Generic,
+        };
+        let mut writer = TestAtomWriter::default();
+        let task = create_test_task();
+
+        let result = poll_loop(
+            ring_buffer,
+            &task,
+            handler,
+            TestAtomWriterRef(&mut writer),
+            Duration::from_secs(10),
+            keep_running,
+        );
+
+        assert!(result.is_err());
+        assert!(!finished_called);
+        assert!(items_received.is_empty());
+        assert_eq!(writer.written.len(), 1);
+        match &writer.written[0] {
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program,
+                bpf_map,
+                failure_point,
+            } => {
+                assert_eq!(*error_type, UprobeStatsInternalErrorType::TaskExecutionFailed);
+                assert_eq!(*task_id, 123);
+                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(*failure_point, 0);
+            }
+            _ => panic!("Expected UprobeStatsInternalError"),
+        }
+    }
+}
