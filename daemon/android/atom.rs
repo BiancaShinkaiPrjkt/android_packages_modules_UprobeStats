@@ -6,6 +6,8 @@ use statslog_uprobestats::{
     bind_service_locked_with_bal_flags_uids_reported, disabled_launcher_activity_uids_reported,
     set_component_enabled_setting_reported, suspicious_wakelock_behavior_reported,
     uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled, uprobe_stats_internal_error,
+    uprobe_stats_internal_error::{BpfProgram, MapPath},
+    uprobe_stats_invocation,
 };
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 
@@ -202,8 +204,9 @@ pub fn write_internal_error(
     }
 }
 
-#[derive(Default)]
-pub(crate) struct CodegenAtomWriter {}
+#[derive(Default, Clone, Copy)]
+/// Production implementation of `AtomWriter` that writes to statsd.
+pub struct CodegenAtomWriter {}
 impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
     fn write(&mut self, atom: CodegenAtom) {
         if let Err(e) = match atom {
@@ -292,9 +295,94 @@ impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
                     &tag,
                 )
             }
+            CodegenAtom::UprobeStatsInvocation { invocation_type } => {
+                uprobe_stats_invocation::stats_write(convert_to_invocation_type_enum(
+                    invocation_type,
+                ))
+            }
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program_path,
+                bpf_map_path,
+                failure_point,
+            } => {
+                let bpf_program_enum = match bpf_program_path {
+                    Some(path) => {
+                        to_internal_error_bpf_attached_program(bpf_program_path_to_enum(path))
+                    }
+                    None => BpfProgram::UprobeStatsBpfProgramUnspecified,
+                };
+                let map_path_enum = match bpf_map_path {
+                    Some(path) => to_internal_error_bpf_map_polled_path(bpf_map_path_to_enum(path)),
+                    None => MapPath::UprobeStatsBpfMapPathUnspecified,
+                };
+
+                uprobe_stats_internal_error::stats_write(
+                    convert_to_internal_error_type_enum(error_type),
+                    task_id,
+                    bpf_program_enum,
+                    map_path_enum,
+                    failure_point,
+                )
+            }
+            CodegenAtom::UprobeStatsBpfMapPolled {
+                map_path,
+                duration_millis,
+                total_events,
+                task_id,
+            } => uprobe_stats_bpf_map_polled::stats_write(
+                bpf_map_path_to_enum(&map_path),
+                duration_millis,
+                total_events,
+                task_id,
+            ),
+            CodegenAtom::UprobeStatsBpfAttached {
+                bpf_program_path,
+                fully_qualified_class_name,
+                method_name,
+                process_name,
+                task_id,
+            } => uprobe_stats_bpf_attached::stats_write(
+                bpf_program_path_to_enum(&bpf_program_path),
+                &fully_qualified_class_name,
+                &method_name,
+                &process_name,
+                task_id,
+            ),
         } {
-            error!("Failed to write codegen atom: {:?}", e);
+            error!("Failed to write atom to statsd: {e}");
         }
+    }
+}
+
+fn convert_to_internal_error_type_enum(
+    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
+) -> statslog_uprobestats::uprobe_stats_internal_error::ErrorType {
+    use statslog_uprobestats::uprobe_stats_internal_error::ErrorType as StatsdErrorType;
+    use uprobestats_core::atom::UprobeStatsInternalErrorType::*;
+    match error_type {
+        BinderFilterCleanupFailed => StatsdErrorType::ErrorTypeBinderFilterCleanupFailed,
+        BinderFilterSetupFailed => StatsdErrorType::ErrorTypeBinderFilterSetupFailed,
+        BpfProgramAttachFailed => StatsdErrorType::ErrorTypeBpfProgramAttachFailed,
+        BpfProgramError => StatsdErrorType::ErrorTypeBpfProgramError,
+        BpfRingBufferCreateFailed => StatsdErrorType::ErrorTypeBpfRingBufferCreateFailed,
+        BpfRingBufferDataInvalid => StatsdErrorType::ErrorTypeBpfRingBufferDataInvalid,
+        BpfRingBufferPollFailed => StatsdErrorType::ErrorTypeBpfRingBufferPollFailed,
+        ConfigParseFailed => StatsdErrorType::ErrorTypeConfigParseFailed,
+        TaskConflict => StatsdErrorType::ErrorTypeTaskConflict,
+        TaskExecutionFailed => StatsdErrorType::ErrorTypeTaskExecutionFailed,
+    }
+}
+
+fn convert_to_invocation_type_enum(
+    invocation_type: uprobestats_core::atom::UprobeStatsInvocationType,
+) -> statslog_uprobestats::uprobe_stats_invocation::InvocationType {
+    use statslog_uprobestats::uprobe_stats_invocation::InvocationType as StatsdInvocationType;
+    use uprobestats_core::atom::UprobeStatsInvocationType::*;
+    match invocation_type {
+        ServiceStarted => StatsdInvocationType::InvocationTypeServiceStarted,
+        StartTasksReceived => StatsdInvocationType::InvocationTypeStartTasksReceived,
     }
 }
 

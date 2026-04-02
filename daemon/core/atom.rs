@@ -113,6 +113,53 @@ pub enum CodegenAtom {
         flags: i32,
         tag: String,
     },
+    UprobeStatsInvocation {
+        invocation_type: UprobeStatsInvocationType,
+    },
+    UprobeStatsInternalError {
+        error_type: UprobeStatsInternalErrorType,
+        task_id: i64,
+        bpf_program_path: Option<&'static str>,
+        bpf_map_path: Option<&'static str>,
+        failure_point: i64,
+    },
+    UprobeStatsBpfMapPolled {
+        map_path: String,
+        duration_millis: i64,
+        total_events: i64,
+        task_id: i64,
+    },
+    UprobeStatsBpfAttached {
+        bpf_program_path: String,
+        fully_qualified_class_name: String,
+        method_name: String,
+        process_name: String,
+        task_id: i64,
+    },
+}
+
+/// Mirrors the same enum in uprobestats_extension_atoms.proto
+#[allow(missing_docs)]
+#[derive(Debug, PartialEq, Clone)]
+pub enum UprobeStatsInvocationType {
+    ServiceStarted,
+    StartTasksReceived,
+}
+
+// mirrors the same enum in uprobestats_extension_atoms.proto
+#[allow(missing_docs)]
+#[derive(Debug, PartialEq, Clone)]
+pub enum UprobeStatsInternalErrorType {
+    BinderFilterCleanupFailed,
+    BinderFilterSetupFailed,
+    BpfProgramAttachFailed,
+    BpfProgramError,
+    BpfRingBufferCreateFailed,
+    BpfRingBufferDataInvalid,
+    BpfRingBufferPollFailed,
+    ConfigParseFailed,
+    TaskConflict,
+    TaskExecutionFailed,
 }
 
 #[cfg(test)]
