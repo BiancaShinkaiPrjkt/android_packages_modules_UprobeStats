@@ -23,6 +23,12 @@ pub mod keepalive;
 pub mod process_management;
 
 /// Interface for reading items out of a BPF ring buffer.
+pub trait BpfRingBufferReader<T> {
+    /// Polls the ring buffer.
+    fn poll(&mut self, timeout_ms: i32) -> Result<Vec<T>>;
+}
+
+/// Interface for processing items emitted from a BPF ring buffer.
 /// # Safety
 /// There *must* exist a BPF ring buffer at the path represented by `MAP.path()`
 /// which holds items of type `Handler::T`.

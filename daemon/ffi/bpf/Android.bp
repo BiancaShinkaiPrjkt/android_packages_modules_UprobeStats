@@ -11,6 +11,7 @@ rust_library {
         "liblog_rust",
         "libuprobestats_bpf_bindgen",
         "libuprobestats_c_string",
+        "libuprobestats_core",
     ],
 }
 

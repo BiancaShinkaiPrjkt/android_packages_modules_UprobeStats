@@ -31,10 +31,18 @@ use uprobestats_bpf_bindgen::{
 };
 use uprobestats_c_string::c_string;
 
+use uprobestats_core::bpf_handler::BpfRingBufferReader;
+
 /// A persistent handle to a BPF ring buffer.
 pub struct BpfRingBuffer<T> {
     handle: *mut BpfRingBufHandle,
     _marker: PhantomData<*const T>,
+}
+
+impl<T: Copy + Debug> BpfRingBufferReader<T> for BpfRingBuffer<T> {
+    fn poll(&mut self, timeout_ms: i32) -> Result<Vec<T>> {
+        BpfRingBuffer::poll(self, timeout_ms)
+    }
 }
 
 impl<T: Copy + Debug> BpfRingBuffer<T> {
