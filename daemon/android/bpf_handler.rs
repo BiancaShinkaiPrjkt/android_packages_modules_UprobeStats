@@ -4,9 +4,13 @@ use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
 use anyhow::{bail, Result};
-use log::{debug, error, trace};
+use log::error;
 use statssocket::AStatsEventWriter;
-use std::{collections::HashMap, sync::LazyLock, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{atomic::AtomicBool, Arc, LazyLock},
+    time::Duration,
+};
 use uprobestats_bpf::BpfRingBuffer;
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 use uprobestats_core::bpf_handler::bitmap_allocation::{
@@ -19,7 +23,7 @@ use uprobestats_core::bpf_handler::process_management::{
     SetUidTempAllowlistStateRecordHandler, UpdateDeviceIdleTempAllowlistRecordHandler,
 };
 use uprobestats_core::bpf_types::BpfMap;
-use uprobestats_core::error::{ReportedToStatsd, UprobeStatsError};
+use uprobestats_core::error::ReportedToStatsd;
 use uprobestats_core::{
     atom::UprobeStatsInternalErrorType,
     bpf_handler::{
@@ -30,7 +34,6 @@ use uprobestats_core::{
         Handler, HandlerRegistry,
     },
     config_resolver::ResolvedTask,
-    timer::Timer,
 };
 
 /// Polls the given map based on the existing registry of handlers.
@@ -42,14 +45,12 @@ pub fn poll_registry(map: BpfMap, task: &ResolvedTask, duration: Duration) -> Re
 }
 
 fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Duration) -> Result<()> {
-    let mut handler = H::default();
+    let handler = H::default();
     let mut writer = CodegenAtomWriter::default();
-    let timer = Timer::new(duration);
-    let mut total_events: i64 = 0;
     let map_path = H::MAP.path();
     // SAFETY: the `Handler` implementation encodes how the expected type is mapped to the
     // ring buffer's path.
-    let mut ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
+    let ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
         writer.write(CodegenAtom::UprobeStatsInternalError {
             error_type: UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
@@ -60,55 +61,16 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
         });
         ReportedToStatsd(e)
     })?;
-    while let Some(remaining_millis) = timer.remaining_millis() {
-        let remaining_millis: i32 = remaining_millis.try_into()?;
-        debug!("polling {} for {} seconds", map_path, remaining_millis / 1000);
-        let result = ring_buffer.poll(remaining_millis).map_err(|e| {
-            error!("Failed to poll BPF ring buffer for map_path {}: {:?}", map_path, e);
-            writer.write(CodegenAtom::UprobeStatsInternalError {
-                error_type: UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
-                task_id: task.id,
-                bpf_program: H::PROG,
-                bpf_map: Some(H::MAP),
-                failure_point: 0,
-            });
-            ReportedToStatsd(e)
-        })?;
 
-        trace!("Done polling {}, event count: {}", map_path, result.len());
-        total_events += result.len() as i64;
-        for i in &result {
-            handler.on_item(task, i).map_err(|e| {
-                error!("Error in on_item for map_path {}: {:?}", map_path, e);
-                let (error_type, failure_point) = match e.downcast_ref::<UprobeStatsError>() {
-                    Some(UprobeStatsError::BpfProgramError(point)) => {
-                        (UprobeStatsInternalErrorType::BpfProgramError, *point)
-                    }
-                    Some(UprobeStatsError::BpfDataInvalid(point)) => {
-                        (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *point)
-                    }
-                    _ => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0),
-                };
-                writer.write(CodegenAtom::UprobeStatsInternalError {
-                    error_type,
-                    task_id: task.id,
-                    bpf_program: H::PROG,
-                    bpf_map: Some(H::MAP),
-                    failure_point,
-                });
-                ReportedToStatsd(e)
-            })?;
-        }
-    }
-    handler.on_finished()?;
-
-    writer.write(CodegenAtom::UprobeStatsBpfMapPolled {
-        bpf_map: H::MAP,
-        duration_millis: duration.as_millis().try_into()?,
-        total_events,
-        task_id: task.id,
-    });
-    Ok(())
+    let keep_running = Arc::new(AtomicBool::new(true));
+    uprobestats_core::bpf_handler::poll_loop(
+        ring_buffer,
+        task,
+        handler,
+        writer,
+        duration,
+        keep_running,
+    )
 }
 
 fn register_handler<H: Handler + Default>(handler_registry: &mut HandlerRegistry) {
