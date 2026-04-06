@@ -64,8 +64,8 @@ DEFINE_BPF_PROG("uprobe/bitmap_creation", AID_UPROBESTATS, AID_UPROBESTATS,
   // The first 8 bytes of a BitmapWrapper object is the pointer to the
   // underlying Bitmap.
   load(&bitmap_ptr, 0, 8, bitmap_wrapper_ptr);
-  // 0x78 is the offset of pixel_storage_type into a Bitmap object.
-  load(&output->pixel_storage_type, 0x78, 4, bitmap_ptr);
+  // 104 is the offset of pixel_storage_type into a Bitmap object.
+  load(&output->pixel_storage_type, 104, 4, bitmap_ptr);
 
   bpf_output_submit(output);
   return 0;
@@ -86,11 +86,11 @@ DEFINE_BPF_PROG("uprobe/bitmap_creation_for_snapshot", AID_UPROBESTATS, AID_UPRO
   // The first 8 bytes of a BitmapWrapper object is the pointer to the
   // underlying Bitmap.
   load(&bitmap_ptr, 0, 8, bitmap_wrapper_ptr);
-  // 0x78 is the offset of pixel_storage_type into a Bitmap object.
-  load(&output->pixel_storage_type, 0x78, 4, bitmap_ptr);
+  // 104 is the offset of pixel_storage_type into a Bitmap object.
+  load(&output->pixel_storage_type, 104, 4, bitmap_ptr);
 
   int heap_size;
-  load(&heap_size, 152, 4, bitmap_ptr);
+  load(&heap_size, 144, 4, bitmap_ptr);
   output->bitmap_size = heap_size;
 
   output->type = K_BITMAP_EVENT_TYPE_ALLOCATION;
@@ -172,11 +172,11 @@ DEFINE_BPF_PROG("uprobe/create_scaled_bitmap", AID_UPROBESTATS, AID_UPROBESTATS,
   // The first 8 bytes of a BitmapWrapper object is the pointer to the
   // underlying Bitmap.
   load(&bitmap_ptr, 0, 8, bitmap_wrapper_ptr);
-  // 0x78 is the offset of pixel_storage_type into a Bitmap object.
-  load(&output->pixel_storage_type, 0x78, 4, bitmap_ptr);
+  // 104 is the offset of pixel_storage_type into a Bitmap object.
+  load(&output->pixel_storage_type, 104, 4, bitmap_ptr);
 
   int heap_size;
-  load(&heap_size, 152, 4, bitmap_ptr);
+  load(&heap_size, 144, 4, bitmap_ptr);
   output->bitmap_size = heap_size;
 
   output->type = K_BITMAP_EVENT_TYPE_BITMAP_SCALED;
