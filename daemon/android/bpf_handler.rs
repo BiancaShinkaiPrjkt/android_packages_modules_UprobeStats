@@ -1,11 +1,11 @@
 //! Deals with fetching data BPF ring buffers ("maps").
-use crate::atom::{bpf_map_path_to_enum, write_internal_error, CodegenAtomWriter};
+use crate::atom::{bpf_map_to_polled_enum, write_internal_error, CodegenAtomWriter};
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
 use anyhow::{bail, Result};
 use log::{debug, error, trace};
-use statslog_uprobestats::{uprobe_stats_bpf_map_polled, uprobe_stats_internal_error::ErrorType};
+use statslog_uprobestats::uprobe_stats_bpf_map_polled;
 use statssocket::AStatsEventWriter;
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 use uprobestats_bpf::BpfRingBuffer;
@@ -22,6 +22,7 @@ use uprobestats_core::bpf_handler::process_management::{
 use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::error::{ReportedToStatsd, UprobeStatsError};
 use uprobestats_core::{
+    atom::UprobeStatsInternalErrorType,
     bpf_handler::{
         accessibility::AccessibilityHandler,
         binder_transaction::BinderTransactionHandler,
@@ -51,10 +52,10 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
     let mut ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
         write_internal_error(
-            ErrorType::ErrorTypeBpfRingBufferCreateFailed,
+            UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
             task.id,
-            H::PROG.map(|p| p.path()),
-            Some(map_path),
+            H::PROG,
+            Some(H::MAP),
             0,
         );
         ReportedToStatsd(e)
@@ -65,10 +66,10 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
         let result = ring_buffer.poll(remaining_millis).map_err(|e| {
             error!("Failed to poll BPF ring buffer for map_path {}: {:?}", map_path, e);
             write_internal_error(
-                ErrorType::ErrorTypeBpfRingBufferPollFailed,
+                UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
                 task.id,
-                H::PROG.map(|p| p.path()),
-                Some(map_path),
+                H::PROG,
+                Some(H::MAP),
                 0,
             );
             ReportedToStatsd(e)
@@ -81,27 +82,21 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
                 error!("Error in on_item for map_path {}: {:?}", map_path, e);
                 let (error_type, failure_point) = match e.downcast_ref::<UprobeStatsError>() {
                     Some(UprobeStatsError::BpfProgramError(point)) => {
-                        (ErrorType::ErrorTypeBpfProgramError, *point)
+                        (UprobeStatsInternalErrorType::BpfProgramError, *point)
                     }
                     Some(UprobeStatsError::BpfDataInvalid(point)) => {
-                        (ErrorType::ErrorTypeBpfRingBufferDataInvalid, *point)
+                        (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *point)
                     }
-                    _ => (ErrorType::ErrorTypeTaskExecutionFailed, 0),
+                    _ => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0),
                 };
-                write_internal_error(
-                    error_type,
-                    task.id,
-                    H::PROG.map(|p| p.path()),
-                    Some(map_path),
-                    failure_point,
-                );
+                write_internal_error(error_type, task.id, H::PROG, Some(H::MAP), failure_point);
                 ReportedToStatsd(e)
             })?;
         }
     }
     handler.on_finished()?;
 
-    let path_enum = bpf_map_path_to_enum(map_path);
+    let path_enum = bpf_map_to_polled_enum(H::MAP);
     if let Err(e) = uprobe_stats_bpf_map_polled::stats_write(
         path_enum,
         duration.as_millis().try_into()?,

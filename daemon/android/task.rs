@@ -1,7 +1,7 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
 use crate::{
-    atom::{bpf_program_path_to_enum, write_internal_error},
+    atom::{bpf_program_to_attached_enum, write_internal_error, write_simple_internal_error},
     bpf_handler::poll_registry,
     bpf_map::binder_transaction::BinderInterfaceMapAccessor,
     is_user_build,
@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{anyhow, bail, Result};
 use binder::LazyServiceGuard;
 use log::{debug, error, info, trace};
-use statslog_uprobestats::{uprobe_stats_bpf_attached, uprobe_stats_internal_error::ErrorType};
+use statslog_uprobestats::uprobe_stats_bpf_attached;
 use std::{
     collections::{HashMap, HashSet},
     os::fd::{AsRawFd, OwnedFd},
@@ -19,6 +19,7 @@ use std::{
     thread,
 };
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
+use uprobestats_core::atom::UprobeStatsInternalErrorType;
 use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::config_resolver::{
     self, ConfigError, InterfaceConfig, ResolvedProbe, ResolvedTask,
@@ -99,12 +100,9 @@ pub fn execute(task: &ResolvedTask) {
         Ok(map) => {
             if let Err(e) = attach_probes_and_poll_maps(task) {
                 if !e.is::<ReportedToStatsd>() && !e.is::<UprobeStatsError>() {
-                    write_internal_error(
-                        ErrorType::ErrorTypeTaskExecutionFailed,
+                    write_simple_internal_error(
+                        UprobeStatsInternalErrorType::TaskExecutionFailed,
                         task.id,
-                        None,
-                        None,
-                        0,
                     );
                 }
                 error!("task execution failed: {e:?}");
@@ -112,12 +110,9 @@ pub fn execute(task: &ResolvedTask) {
             cleanup_binder_transaction_filters(map, task.id);
         }
         Err(e) => {
-            write_internal_error(
-                ErrorType::ErrorTypeBinderFilterSetupFailed,
+            write_simple_internal_error(
+                UprobeStatsInternalErrorType::BinderFilterSetupFailed,
                 task.id,
-                None,
-                None,
-                0,
             );
             error!(
                 "Failed to setup binder transaction filters. Abandoning execution of task: {e:?}"
@@ -206,9 +201,9 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
                     e
                 );
                 write_internal_error(
-                    ErrorType::ErrorTypeBpfProgramAttachFailed,
+                    UprobeStatsInternalErrorType::BpfProgramAttachFailed,
                     task.id,
-                    Some(probe.bpf_program.path()),
+                    Some(probe.bpf_program),
                     None,
                     0,
                 );
@@ -216,7 +211,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
             })?;
 
             if let Err(e) = uprobe_stats_bpf_attached::stats_write(
-                bpf_program_path_to_enum(probe.bpf_program.path()),
+                bpf_program_to_attached_enum(probe.bpf_program),
                 &probe.method_descriptor.fully_qualified_class_name,
                 &probe.method_descriptor.method_name,
                 &task.resolved_process.name,
@@ -277,7 +272,10 @@ fn cleanup_binder_transaction_filters(
         return;
     };
     if let Err(e) = binder_interface_bpf_map.drain() {
-        write_internal_error(ErrorType::ErrorTypeBinderFilterCleanupFailed, task_id, None, None, 0);
+        write_simple_internal_error(
+            UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
+            task_id,
+        );
         error!("Failed to drain binder interface bpf map: {e:?}");
     }
 }

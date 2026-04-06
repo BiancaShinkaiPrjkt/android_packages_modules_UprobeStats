@@ -4,7 +4,7 @@ use atrace::{atrace_begin, atrace_end, AtraceTag};
 use binder::{register_lazy_service, BinderFeatures, ProcessState};
 use log::{error, trace, LevelFilter};
 use rustutils::android::system_properties;
-use statslog_uprobestats::{uprobe_stats_internal_error::ErrorType, uprobe_stats_invocation};
+use statslog_uprobestats::uprobe_stats_invocation;
 use std::{
     cmp::{max, min},
     fs::File,
@@ -14,10 +14,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 use uprobestats_android::{
-    atom::write_internal_error,
+    atom::write_simple_internal_error,
     is_at_least_cinnamon_bun, is_user_build, task,
     uprobestats_service::{UprobeStatsService, UPROBESTATS_SERVICE_NAME},
 };
+use uprobestats_core::atom::UprobeStatsInternalErrorType;
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::BnUprobeStatsService;
 
 fn main() {
@@ -67,20 +68,17 @@ fn handle_tasks() -> Result<()> {
     if !is_at_least_cinnamon_bun() {
         let config_bytes = file_path_to_bytes("/data/misc/uprobestats-configs/config")?;
         let task = task::resolve_config(&config_bytes).inspect_err(|e| {
-            write_internal_error(
-                ErrorType::ErrorTypeConfigParseFailed,
+            write_simple_internal_error(
+                UprobeStatsInternalErrorType::ConfigParseFailed,
                 // `None` means the error was not for a specific task. Write -1 to signify that.
                 e.task_id().unwrap_or(-1),
-                None,
-                None,
-                0,
             );
         })?;
 
         let mut state = state.lock().unwrap();
 
         task::update_polled_bpf_maps(&mut state, &task).inspect_err(|_| {
-            write_internal_error(ErrorType::ErrorTypeTaskConflict, task.id, None, None, 0);
+            write_simple_internal_error(UprobeStatsInternalErrorType::TaskConflict, task.id);
         })?;
         task::execute(&task);
         task::cleanup_polled_bpf_maps(&mut state, &task);
