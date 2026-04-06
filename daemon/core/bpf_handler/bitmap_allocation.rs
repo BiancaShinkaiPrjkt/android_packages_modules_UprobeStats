@@ -135,7 +135,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     height: metadata.height,
                     pixel_storage_type: metadata.pixel_storage_type,
                     snapshot_id,
-                    snapshot_type: 1, // SnapshotTypeMaxAllocationSize
+                    snapshot_type: 2, // SnapshotTypeMaxAllocationSize
                     activity_name: metadata.activity_name.clone(),
                 };
                 self.codegen_writer.write(atom);
@@ -150,7 +150,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
                     height: metadata.height,
                     pixel_storage_type: metadata.pixel_storage_type,
                     snapshot_id,
-                    snapshot_type: 2, // SnapshotTypeRandomSample
+                    snapshot_type: 1, // SnapshotTypeRandomSample
                     activity_name: metadata.activity_name.clone(),
                 };
                 self.codegen_writer.write(atom);
@@ -312,7 +312,7 @@ mod test {
             assert_eq!(*uid, 1004);
             assert_eq!(*width, 50);
             assert_eq!(*height, 50);
-            assert_eq!(*snapshot_type, 1); // SnapshotTypeMaxAllocationSize
+            assert_eq!(*snapshot_type, 2); // SnapshotTypeMaxAllocationSize
         } else {
             panic!("Wrong atom written: {:?}", atom_max);
         }
@@ -330,7 +330,7 @@ mod test {
             assert_eq!(*uid, 1004);
             assert_eq!(*width, 50);
             assert_eq!(*height, 50);
-            assert_eq!(*snapshot_type, 2); // SnapshotTypeRandomSample
+            assert_eq!(*snapshot_type, 1); // SnapshotTypeRandomSample
         } else {
             panic!("Wrong atom written: {:?}", atom_rand);
         }
@@ -394,7 +394,7 @@ mod test {
             assert_eq!(*uid, 1005);
             assert_eq!(*width, 50);
             assert_eq!(*height, 50);
-            assert_eq!(*snapshot_type, 1); // SnapshotTypeMaxAllocationSize
+            assert_eq!(*snapshot_type, 2); // SnapshotTypeMaxAllocationSize
         } else {
             panic!("Wrong atom written: {:?}", atom_max);
         }
