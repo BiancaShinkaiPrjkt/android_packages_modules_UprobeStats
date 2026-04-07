@@ -17,7 +17,7 @@ pub fn bpf_program_path_to_enum(path: &str) -> uprobe_stats_bpf_attached::BpfPro
     // If the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
     let filename = path.rsplit('/').next().expect("Failed to extract filename from path: {path}");
     match filename {
-        "prog_Accessibility_uprobe_accessibility_service_connection" => {
+        "prog_Accessibility_uprobe_dispatch_gesture" => {
             ProgAccessibilityUprobeAccessibilityServiceConnection
         }
         "prog_Accessibility_uprobe_grant_runtime_permission" => {
