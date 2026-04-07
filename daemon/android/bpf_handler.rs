@@ -146,14 +146,14 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
     register_handler::<CallResultHandler<AStatsEventWriter>>(&mut map);
     register_handler::<SetUidTempAllowlistStateRecordHandler<AStatsEventWriter>>(&mut map);
     register_handler::<UpdateDeviceIdleTempAllowlistRecordHandler<AStatsEventWriter>>(&mut map);
+    if uprobestats_mainline_flags_rust::enable_binder_transaction() {
+        register_handler::<
+            BinderTransactionHandler<AStatsEventWriter, DefaultUprobeStatsBridgeService>,
+        >(&mut map);
+    }
     if is_at_least_cinnamon_bun() {
         if uprobestats_flags_rust::keepalive_wakelock_abuse() {
             register_handler::<KeepAliveHandler<CodegenAtomWriter>>(&mut map);
-        }
-        if uprobestats_mainline_flags_rust::enable_binder_transaction() {
-            register_handler::<
-                BinderTransactionHandler<AStatsEventWriter, DefaultUprobeStatsBridgeService>,
-            >(&mut map);
         }
         if uprobestats_flags_rust::a11y_runtime_permission() {
             register_handler::<
