@@ -11,7 +11,7 @@ flag {
 
 flag {
     name: "keepalive_wakelock_abuse"
-    namespace: "uprobestats"
+    namespace: "responsible_apis"
     description: "Whether to enable detection of keepalive wakelock abuse"
     bug: "412696000"
 }
