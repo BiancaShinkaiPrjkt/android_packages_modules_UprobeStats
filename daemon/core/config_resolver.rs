@@ -454,12 +454,6 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
     }
 }
 
-const BPF_DIR: &str = "/sys/fs/bpf/uprobestats/";
-/// Returns the full path to a bpf file in the `uprobestats` directory.
-pub fn prefix_bpf(path: &str) -> String {
-    BPF_DIR.to_string() + path
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -926,10 +920,5 @@ mod tests {
 
         let result = resolve_binder_transaction_filters(&probe, BINDER_BPF_PROGRAM_NAME);
         assert_err_contains(result, "binder_transaction_filter.method_configs must be non-empty");
-    }
-
-    #[test]
-    fn prefix_bpf_test() {
-        assert_eq!(prefix_bpf("my_map"), "/sys/fs/bpf/uprobestats/my_map");
     }
 }
