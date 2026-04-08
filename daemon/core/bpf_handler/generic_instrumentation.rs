@@ -122,7 +122,7 @@ mod test {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: Some(statsd_logging_config),
         }
     }
@@ -133,7 +133,7 @@ mod test {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         }
     }

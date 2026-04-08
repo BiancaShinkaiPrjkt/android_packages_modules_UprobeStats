@@ -19,6 +19,7 @@ use std::{
     thread,
 };
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
+use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::config_resolver::{
     self, ConfigError, InterfaceConfig, ResolvedProbe, ResolvedTask,
 };
@@ -32,7 +33,7 @@ pub type GlobalState = Option<ActiveState>;
 ///
 /// This is only set when there are tasks currently running.
 pub struct ActiveState {
-    polled_bpf_maps: HashSet<String>,
+    polled_bpf_maps: HashSet<BpfMap>,
     _lazy_service_guard: LazyServiceGuard,
 }
 
@@ -40,7 +41,7 @@ impl ActiveState {
     /// Creates a new instance of ActiveState.
     ///
     /// Should only be called when there are no existing tasks running (as in, `GlobalState` is `None`)
-    pub fn new(polled_bpf_maps: HashSet<String>) -> Self {
+    pub fn new(polled_bpf_maps: HashSet<BpfMap>) -> Self {
         ActiveState { polled_bpf_maps, _lazy_service_guard: LazyServiceGuard::new() }
     }
 }
@@ -67,7 +68,7 @@ pub fn update_polled_bpf_maps(
     state: &mut MutexGuard<GlobalState>,
     task: &ResolvedTask,
 ) -> Result<()> {
-    let new_maps: HashSet<String> = task.bpf_map_paths.iter().cloned().collect();
+    let new_maps: HashSet<BpfMap> = task.bpf_maps.iter().cloned().collect();
 
     let polled_bpf_maps = match &mut **state {
         None => {
@@ -174,9 +175,9 @@ fn write_binder_transaction_filter_to_binder_bpf_map(
 /// - polls the BPF maps for the specified duration
 fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
     // Discard maps before attaching probes to ensure a clean slate.
-    for map_path in &task.bpf_map_paths {
-        if bpf_ring_buffer_discard(map_path)? {
-            info!("discarded stale values from map path {map_path}");
+    for map in &task.bpf_maps {
+        if bpf_ring_buffer_discard(map.path())? {
+            info!("discarded stale values from map path {}", map.path());
         }
     }
 
@@ -188,23 +189,26 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
         .map(|probe| -> Result<OwnedFd> {
             debug!(
                 "attaching bpf {} to {} at {}",
-                probe.bpf_program_path, &probe.offsets.container_path, &probe.offsets.method_offset
+                probe.bpf_program.path(),
+                &probe.offsets.container_path,
+                &probe.offsets.method_offset
             );
             let fd = bpf_perf_event_open(
                 probe.offsets.container_path.clone(),
                 probe.offsets.method_offset.try_into()?,
                 task.resolved_process.pid,
-                probe.bpf_program_path.clone(),
+                probe.bpf_program.path().to_string(),
             )
             .map_err(|e| {
                 error!(
                     "Failed to open BPF perf event for map_path {}: {:?}",
-                    probe.bpf_program_path, e
+                    probe.bpf_program.path(),
+                    e
                 );
                 write_internal_error(
                     ErrorType::ErrorTypeBpfProgramAttachFailed,
                     task.id,
-                    Some(&probe.bpf_program_path),
+                    Some(probe.bpf_program.path()),
                     None,
                     0,
                 );
@@ -212,7 +216,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
             })?;
 
             if let Err(e) = uprobe_stats_bpf_attached::stats_write(
-                bpf_program_path_to_enum(&probe.bpf_program_path),
+                bpf_program_path_to_enum(probe.bpf_program.path()),
                 &probe.method_descriptor.fully_qualified_class_name,
                 &probe.method_descriptor.method_name,
                 &task.resolved_process.name,
@@ -222,7 +226,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
             }
             trace!(
                 "successfully attached bpf {} to {} at {}. fd: {}",
-                probe.bpf_program_path,
+                probe.bpf_program.path(),
                 &probe.offsets.container_path,
                 &probe.offsets.method_offset,
                 fd.as_raw_fd(),
@@ -234,11 +238,11 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
     let duration = task.duration;
     let errors = thread::scope(|s| {
         let mut handles = vec![];
-        for map_path in &task.bpf_map_paths {
+        for map in &task.bpf_maps {
             let task_ref = &task;
             handles.push(s.spawn(move || {
-                trace!("Spawned thread for map_path: {map_path}");
-                poll_registry(map_path, task_ref, duration)
+                trace!("Spawned thread for map_path: {}", map.path());
+                poll_registry(map.path(), task_ref, duration)
                     .map_err(|e| anyhow!("poll_registry error: {}", e))
             }));
         }
@@ -255,7 +259,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
         bail!("At least one thread returned error: {}", msg);
     }
 
-    trace!("done with task for maps: {:?}", task.bpf_map_paths);
+    trace!("done with task for maps: {:?}", task.bpf_maps);
     Ok(())
 }
 
@@ -290,8 +294,8 @@ pub fn cleanup_polled_bpf_maps(state: &mut MutexGuard<GlobalState>, task: &Resol
         Some(ref mut active_state) => &mut active_state.polled_bpf_maps,
     };
 
-    for map_path in &task.bpf_map_paths {
-        polled_bpf_maps.remove(map_path);
+    for map in &task.bpf_maps {
+        polled_bpf_maps.remove(map);
     }
 
     trace!("remaining active maps: {:?}", polled_bpf_maps);

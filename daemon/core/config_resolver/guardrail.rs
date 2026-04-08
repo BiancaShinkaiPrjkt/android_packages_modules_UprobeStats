@@ -1,4 +1,5 @@
 //! Handles allow list of code that can be instrumented on user devices.
+use crate::bpf_types::BpfProgram;
 use anyhow::{anyhow, bail, Result};
 use uprobestats_proto::config::{uprobestats_config::task::ProbeConfig, UprobestatsConfig};
 
@@ -11,8 +12,6 @@ const ALLOWED_METHOD_PREFIXES: [&str; 7] = [
     "com.android.server.am.ActiveServices.bindServiceLocked",
     "com.android.server.pm.permission.PermissionManagerService.grantRuntimePermission",
 ];
-
-const PROG_BINDER_A11Y_SERVICE_CONNECTION: &str = "prog_Accessibility_uprobe_dispatch_gesture";
 
 /// Checks if the given config is allowed to be instrumented on user devices.
 ///
@@ -31,7 +30,9 @@ pub fn is_allowed(
             let Some(ref bpf_program_name) = probe.bpf_name else {
                 bail!("BPF program name is empty")
             };
-            if bpf_program_name == PROG_BINDER_A11Y_SERVICE_CONNECTION {
+            if let Ok(BpfProgram::AccessibilityDispatchGesture) =
+                BpfProgram::from_filename(bpf_program_name.as_str())
+            {
                 return Ok(true);
             }
 
@@ -131,7 +132,7 @@ mod tests {
             vec![],
         )]);
         config.tasks[0].probe_configs[0].bpf_name =
-            Some(PROG_BINDER_A11Y_SERVICE_CONNECTION.to_string());
+            Some("prog_Accessibility_uprobe_dispatch_gesture".to_string());
 
         assert!(is_allowed(&config, true, false).unwrap());
         assert!(is_allowed(&config, true, true).unwrap());

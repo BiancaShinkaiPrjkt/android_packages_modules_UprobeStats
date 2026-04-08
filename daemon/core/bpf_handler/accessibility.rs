@@ -330,7 +330,7 @@ mod test {
                 name: TEST_PACKAGE_NAME.to_string(),
             },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         };
         (handler, task)

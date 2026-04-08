@@ -1,4 +1,5 @@
 //! Resolves UprobestatsConfig protos into a list of concrete probes to be attached.
+use crate::bpf_types::{BpfMap, BpfProgram};
 use anyhow::{anyhow, bail, ensure, Result};
 use protobuf::Message;
 use std::clone::Clone;
@@ -33,8 +34,8 @@ pub struct ResolvedTask {
     pub duration: Duration,
     /// The resolved target process info.
     pub resolved_process: ResolvedProcess,
-    /// The set of absolute bpf map paths used by the task.
-    pub bpf_map_paths: HashSet<String>,
+    /// The set of bpf maps used by the task.
+    pub bpf_maps: HashSet<BpfMap>,
     /// The statsd logging config for the task (if applicable)
     pub statsd_logging_config: Option<StatsdLoggingConfig>,
     /// The individual probes for the task.
@@ -48,8 +49,8 @@ pub struct ResolvedProbe {
     pub method_descriptor: MethodDescriptor,
     /// The offsets of the method being probed.
     pub offsets: ExecutableMethodFileOffsets,
-    /// Absolute path to the bpf program.
-    pub bpf_program_path: String,
+    /// The bpf program to attach.
+    pub bpf_program: BpfProgram,
     /// Binder transaction filters (if applicable), keyed by binder interface name.
     pub binder_transaction_filters: HashMap<String, InterfaceConfig>,
 }
@@ -216,16 +217,17 @@ fn resolve_single_task(
     process_resolver: &impl ProcessResolver,
     offset_resolver: &impl OffsetResolver,
 ) -> Result<ResolvedTask> {
-    let bpf_map_paths: Result<HashSet<String>> = task
+    let bpf_maps: Result<HashSet<BpfMap>> = task
         .bpf_maps
         .iter()
         .map(|bpf_map| {
-            ensure!(is_bpf_file_enabled(bpf_map), "{} is disabled by flag", bpf_map);
-            Ok(prefix_bpf(bpf_map))
+            let bpf_map = BpfMap::from_filename(bpf_map.as_str())?;
+            ensure!(is_bpf_map_enabled(&bpf_map), "{} is disabled by flag", bpf_map.path());
+            Ok(bpf_map)
         })
         .collect();
 
-    let bpf_map_paths = bpf_map_paths?;
+    let bpf_maps = bpf_maps?;
 
     let duration_seconds =
         task.duration_seconds.ok_or_else(|| anyhow!("Task duration is required"))?;
@@ -254,7 +256,7 @@ fn resolve_single_task(
         id,
         duration,
         resolved_process,
-        bpf_map_paths,
+        bpf_maps,
         statsd_logging_config,
         resolved_probes,
     })
@@ -270,8 +272,8 @@ fn resolve_probes(
         .map(|probe| {
             let bpf_name =
                 probe.bpf_name.as_ref().ok_or_else(|| anyhow!("bpf_name is required"))?;
-            ensure!(is_bpf_file_enabled(bpf_name), "{} is disabled by flag", bpf_name);
-            let bpf_program_path = prefix_bpf(bpf_name);
+            let bpf_program = BpfProgram::from_filename(bpf_name.as_str())?;
+            ensure!(is_bpf_program_enabled(&bpf_program), "{} is disabled by flag", bpf_name);
 
             let binder_transaction_filters = resolve_binder_transaction_filters(&probe, bpf_name)?;
 
@@ -301,7 +303,7 @@ fn resolve_probes(
             Ok(ResolvedProbe {
                 method_descriptor,
                 offsets,
-                bpf_program_path,
+                bpf_program,
                 binder_transaction_filters,
             })
         })
@@ -391,27 +393,64 @@ pub fn read_config_from_bytes(config_bytes: &[u8]) -> Result<UprobestatsConfig> 
         .map_err(|e| anyhow!("Failed to parse config from bytes: {e}"))
 }
 
-fn is_bpf_file_enabled(bpf_prog_or_map_name: &str) -> bool {
-    if bpf_prog_or_map_name.contains("DisruptiveApp") {
-        uprobestats_mainline_flags_rust::uprobestats_monitor_disruptive_app_activities()
-    } else if bpf_prog_or_map_name
-        .contains("prog_BitmapAllocation_uprobe_bitmap_creation_for_snapshot")
-        || bpf_prog_or_map_name.contains("prog_BitmapAllocation_uprobe_apply_free_function")
-    {
-        uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
-    } else if bpf_prog_or_map_name.contains("BitmapAllocation") {
-        uprobestats_mainline_flags_rust::enable_bitmap_instrumentation()
-            || uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
-    } else if bpf_prog_or_map_name.contains("Binder") {
-        uprobestats_mainline_flags_rust::enable_binder_transaction()
-    } else if bpf_prog_or_map_name.contains("prog_BitmapAllocation_uprobe_create_scaled_bitmap") {
-        uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
-    } else if bpf_prog_or_map_name.contains("Accessibility") {
-        uprobestats_flags_rust::a11y_runtime_permission()
-    } else if bpf_prog_or_map_name.contains("KeepAlive") {
-        uprobestats_flags_rust::keepalive_wakelock_abuse()
-    } else {
-        true
+fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
+    match bpf_prog {
+        BpfProgram::DisruptiveAppBindServiceLocked
+        | BpfProgram::DisruptiveAppSetComponentEnabledSetting => {
+            uprobestats_mainline_flags_rust::uprobestats_monitor_disruptive_app_activities()
+        }
+        BpfProgram::BitmapAllocationBitmapCreationForSnapshot
+        | BpfProgram::BitmapAllocationApplyFreeFunction => {
+            uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
+        }
+        BpfProgram::BitmapAllocationCreateScaledBitmap => {
+            uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
+        }
+        BpfProgram::BitmapAllocationActivityPerformStart => {
+            uprobestats_mainline_flags_rust::enable_bitmap_instrumentation()
+                || uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
+        }
+        BpfProgram::BinderExecTransactInternal => {
+            uprobestats_mainline_flags_rust::enable_binder_transaction()
+        }
+        BpfProgram::AccessibilityDispatchGesture
+        | BpfProgram::AccessibilityGrantRuntimePermission => {
+            uprobestats_flags_rust::a11y_runtime_permission()
+        }
+        BpfProgram::KeepAliveAcquireWakeLockInternal
+        | BpfProgram::KeepAliveReleaseWakeLockInternal => {
+            uprobestats_flags_rust::keepalive_wakelock_abuse()
+        }
+        BpfProgram::ProcessManagementSetUidTempAllowlistState
+        | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist
+        | BpfProgram::GenericInstrumentationCallDetail
+        | BpfProgram::GenericInstrumentationCallTimestamp => true,
+        #[cfg(feature = "art-test")]
+        BpfProgram::ArtTestStartActivityAsUser
+        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => true,
+    }
+}
+
+fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
+    match bpf_map {
+        BpfMap::DisruptiveAppBindServiceLockedOutputBuf
+        | BpfMap::DisruptiveAppComponentEnabledSettingOutputBuf => {
+            uprobestats_mainline_flags_rust::uprobestats_monitor_disruptive_app_activities()
+        }
+        BpfMap::BitmapAllocationOutput => {
+            uprobestats_mainline_flags_rust::enable_bitmap_instrumentation()
+                || uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
+                || uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
+        }
+        BpfMap::BinderOutputBuf => uprobestats_mainline_flags_rust::enable_binder_transaction(),
+        BpfMap::AccessibilityOutputBuf => uprobestats_flags_rust::a11y_runtime_permission(),
+        BpfMap::KeepAliveOutputBuf => uprobestats_flags_rust::keepalive_wakelock_abuse(),
+        BpfMap::ProcessManagementOutputBuf
+        | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
+        | BpfMap::GenericInstrumentationCallDetailBuf
+        | BpfMap::GenericInstrumentationCallTimestampBuf => true,
+        #[cfg(feature = "art-test")]
+        BpfMap::ArtTestOutputBufAot | BpfMap::ArtTestOutputBufJit => true,
     }
 }
 
@@ -454,7 +493,11 @@ mod tests {
     }
 
     fn default_probe() -> ProbeConfig {
-        make_probe("test.bpf.o", "com.example.Test", "testMethod")
+        make_probe(
+            "prog_GenericInstrumentation_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        )
     }
 
     fn default_resolved_process() -> ResolvedProcess {
@@ -637,6 +680,7 @@ mod tests {
         assert_eq!(resolved_probes.len(), 1);
         assert_eq!(resolved_probes[0].offsets.container_path, "/path/to/file");
         assert_eq!(resolved_probes[0].offsets.method_offset, 1234);
+        assert_eq!(resolved_probes[0].bpf_program, BpfProgram::GenericInstrumentationCallDetail);
     }
 
     #[test]
@@ -667,8 +711,16 @@ mod tests {
 
     #[test]
     fn resolve_probes_multiple_probes() {
-        let probe1 = make_probe("test1.bpf.o", "com.example.Test1", "testMethod1");
-        let probe2 = make_probe("test2.bpf.o", "com.example.Test2", "testMethod2");
+        let probe1 = make_probe(
+            "prog_GenericInstrumentation_uprobe_call_detail",
+            "com.example.Test1",
+            "testMethod1",
+        );
+        let probe2 = make_probe(
+            "prog_GenericInstrumentation_uprobe_call_timestamp",
+            "com.example.Test2",
+            "testMethod2",
+        );
 
         let resolved_probes =
             resolve_probes_simple(vec![probe1, probe2], &MockOffsetResolver::success()).unwrap();
