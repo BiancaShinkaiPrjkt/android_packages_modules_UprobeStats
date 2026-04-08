@@ -19,6 +19,7 @@ use uprobestats_core::bpf_handler::generic_instrumentation::{
 use uprobestats_core::bpf_handler::process_management::{
     SetUidTempAllowlistStateRecordHandler, UpdateDeviceIdleTempAllowlistRecordHandler,
 };
+use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::error::{ReportedToStatsd, UprobeStatsError};
 use uprobestats_core::{
     bpf_handler::{
@@ -32,34 +33,27 @@ use uprobestats_core::{
     timer::Timer,
 };
 
-/// Polls the given map_path based on the existing registry of handlers.
-pub fn poll_registry(map_path: &str, task: &ResolvedTask, duration: Duration) -> Result<()> {
-    let Some(poll_loop_fn) = HANDLER_REGISTRY.get(map_path) else {
-        bail!("unsupported map_path: {}", map_path);
+/// Polls the given map based on the existing registry of handlers.
+pub fn poll_registry(map: BpfMap, task: &ResolvedTask, duration: Duration) -> Result<()> {
+    let Some(poll_loop_fn) = HANDLER_REGISTRY.get(&map) else {
+        bail!("unsupported map: {:?}", map);
     };
-    poll_loop_fn(map_path, task, duration)
+    poll_loop_fn(task, duration)
 }
 
-fn poll_loop_generic<H: Handler + Default>(
-    map_path: &str,
-    task: &ResolvedTask,
-    duration: Duration,
-) -> Result<()> {
-    if map_path != H::MAP_PATH {
-        bail!("map_path mismatch: {} != {}", map_path, H::MAP_PATH)
-    }
+fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Duration) -> Result<()> {
     let mut handler = H::default();
     let timer = Timer::new(duration);
     let mut total_events: i64 = 0;
-    // SAFETY: we've just checked that the passed `map_path` is the same as the one
-    // expected by the `Handler` implementation, which encodes how the expected type is mapped to the
+    let map_path = H::MAP.path();
+    // SAFETY: the `Handler` implementation encodes how the expected type is mapped to the
     // ring buffer's path.
     let mut ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
         write_internal_error(
             ErrorType::ErrorTypeBpfRingBufferCreateFailed,
             task.id,
-            H::PROG_PATH,
+            H::PROG.map(|p| p.path()),
             Some(map_path),
             0,
         );
@@ -73,7 +67,7 @@ fn poll_loop_generic<H: Handler + Default>(
             write_internal_error(
                 ErrorType::ErrorTypeBpfRingBufferPollFailed,
                 task.id,
-                H::PROG_PATH,
+                H::PROG.map(|p| p.path()),
                 Some(map_path),
                 0,
             );
@@ -97,7 +91,7 @@ fn poll_loop_generic<H: Handler + Default>(
                 write_internal_error(
                     error_type,
                     task.id,
-                    H::PROG_PATH,
+                    H::PROG.map(|p| p.path()),
                     Some(map_path),
                     failure_point,
                 );
@@ -120,7 +114,7 @@ fn poll_loop_generic<H: Handler + Default>(
 }
 
 fn register_handler<H: Handler + Default>(handler_registry: &mut HandlerRegistry) {
-    handler_registry.insert(H::MAP_PATH, poll_loop_generic::<H>);
+    handler_registry.insert(H::MAP, poll_loop_generic::<H>);
 }
 
 type BindServiceLockedHandlerImpl = BindServiceLockedHandler<

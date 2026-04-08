@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, Field, UnstructuredAtom, Value},
     bpf_handler::Handler,
+    bpf_types::BpfMap,
     config_resolver::ResolvedTask,
     string::bytes_as_str,
 };
@@ -14,10 +15,10 @@ pub struct JitHandler<A> {
     writer: A,
 }
 
-// SAFETY: `StartActivityAsUser` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `StartActivityAsUser` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for JitHandler<A> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_ArtTest_output_buf_jit";
+    const MAP: BpfMap = BpfMap::ArtTestOutputBufJit;
     type T = StartActivityAsUser;
     fn on_item(&mut self, task: &ResolvedTask, item: &StartActivityAsUser) -> Result<()> {
         let calling_package = bytes_as_str(&item.calling_package)?;
@@ -65,10 +66,10 @@ pub struct AotHandler<A> {
     writer: A,
 }
 
-// SAFETY: `UpdateDeviceIdleTempAllowlistRecord` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `UpdateDeviceIdleTempAllowlistRecord` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for AotHandler<A> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_ArtTest_output_buf_aot";
+    const MAP: BpfMap = BpfMap::ArtTestOutputBufAot;
     type T = UpdateDeviceIdleTempAllowlistRecord;
     fn on_item(
         &mut self,

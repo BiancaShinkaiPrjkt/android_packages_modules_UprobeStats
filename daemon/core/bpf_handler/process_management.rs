@@ -2,6 +2,7 @@
 use crate::{
     atom::{AtomWriter, Field, UnstructuredAtom, Value},
     bpf_handler::Handler,
+    bpf_types::BpfMap,
     config_resolver::ResolvedTask,
     string::bytes_as_str,
 };
@@ -17,10 +18,10 @@ pub struct SetUidTempAllowlistStateRecordHandler<A> {
     writer: A,
 }
 
-// SAFETY: `SetUidTempAllowlistStateRecord` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `SetUidTempAllowlistStateRecord` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for SetUidTempAllowlistStateRecordHandler<A> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_ProcessManagement_output_buf";
+    const MAP: BpfMap = BpfMap::ProcessManagementOutputBuf;
     type T = SetUidTempAllowlistStateRecord;
     fn on_item(
         &mut self,
@@ -59,13 +60,12 @@ pub struct UpdateDeviceIdleTempAllowlistRecordHandler<A> {
     writer: A,
 }
 
-// SAFETY: `UpdateDeviceIdleTempAllowlistRecord` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `UpdateDeviceIdleTempAllowlistRecord` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler
     for UpdateDeviceIdleTempAllowlistRecordHandler<A>
 {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_ProcessManagement_update_device_idle_temp_allowlist_records";
+    const MAP: BpfMap = BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords;
     type T = UpdateDeviceIdleTempAllowlistRecord;
     fn on_item(
         &mut self,

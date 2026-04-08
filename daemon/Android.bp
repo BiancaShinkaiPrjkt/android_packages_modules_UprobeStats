@@ -69,6 +69,7 @@ rust_binary {
         "librustutils",
         "libstatslog_uprobestats_rs",
         "libuprobestats_android",
+        "libuprobestats_core",
         "uprobestats-service-aidl-rust",
     ],
 }

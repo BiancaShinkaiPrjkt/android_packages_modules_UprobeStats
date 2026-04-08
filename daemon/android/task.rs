@@ -242,7 +242,7 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
             let task_ref = &task;
             handles.push(s.spawn(move || {
                 trace!("Spawned thread for map_path: {}", map.path());
-                poll_registry(map.path(), task_ref, duration)
+                poll_registry(*map, task_ref, duration)
                     .map_err(|e| anyhow!("poll_registry error: {}", e))
             }));
         }

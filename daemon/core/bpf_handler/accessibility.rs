@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value},
     bpf_handler::{DynamicInstrumentationPayloadIds, Handler},
+    bpf_types::BpfMap,
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
     string::bytes_as_nonempty_str,
@@ -23,12 +24,12 @@ pub struct AccessibilityHandler<A, B> {
 const A11Y_EVENT_WINDOW: Duration = Duration::from_secs(10);
 const ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT: u32 = 1217;
 
-// SAFETY: `AccessibilityEvent` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `AccessibilityEvent` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handler
     for AccessibilityHandler<A, B>
 {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_Accessibility_output_buf";
+    const MAP: BpfMap = BpfMap::AccessibilityOutputBuf;
     type T = AccessibilityEvent;
     fn on_item(&mut self, _task: &ResolvedTask, data: &AccessibilityEvent) -> Result<()> {
         if data.error_code < 0 {

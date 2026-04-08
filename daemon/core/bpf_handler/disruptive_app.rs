@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, CodegenAtom},
     bpf_handler::{get_current_timestamp_millis, DynamicInstrumentationPayloadIds, Handler},
+    bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
     device_properties::DeviceProperties,
@@ -25,7 +26,7 @@ pub struct ComponentEnabledSettingHandler<A, B, D> {
     device_properties: D,
 }
 
-// SAFETY: `ComponentEnabledSetting` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `ComponentEnabledSetting` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A, B, D> Handler for ComponentEnabledSettingHandler<A, B, D>
 where
@@ -33,10 +34,8 @@ where
     B: UprobeStatsBridgeService,
     D: DeviceProperties,
 {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_DisruptiveApp_ComponentEnabledSetting_output_buf";
-    const PROG_PATH: Option<&'static str> =
-        Some("/sys/fs/bpf/uprobestats/prog_DisruptiveApp_uprobe_set_component_enabled_setting");
+    const MAP: BpfMap = BpfMap::DisruptiveAppComponentEnabledSettingOutputBuf;
+    const PROG: Option<BpfProgram> = Some(BpfProgram::DisruptiveAppSetComponentEnabledSetting);
     type T = ComponentEnabledSetting;
     fn on_item(&mut self, _task: &ResolvedTask, data: &ComponentEnabledSetting) -> Result<()> {
         if data.error_code < 0 {
@@ -163,7 +162,7 @@ pub struct BindServiceLockedHandler<A, B, D> {
     device_properties: D,
 }
 
-// SAFETY: `BindServiceLocked` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `BindServiceLocked` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A, B, D> Handler for BindServiceLockedHandler<A, B, D>
 where
@@ -171,10 +170,8 @@ where
     B: UprobeStatsBridgeService,
     D: DeviceProperties,
 {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_DisruptiveApp_BindServiceLocked_output_buf";
-    const PROG_PATH: Option<&'static str> =
-        Some("/sys/fs/bpf/uprobestats/prog_DisruptiveApp_uprobe_bind_service_locked");
+    const MAP: BpfMap = BpfMap::DisruptiveAppBindServiceLockedOutputBuf;
+    const PROG: Option<BpfProgram> = Some(BpfProgram::DisruptiveAppBindServiceLocked);
     type T = BindServiceLocked;
     fn on_item(&mut self, _task: &ResolvedTask, data: &BindServiceLocked) -> Result<()> {
         if data.error_code < 0 {
