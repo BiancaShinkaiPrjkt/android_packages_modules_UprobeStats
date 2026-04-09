@@ -2,6 +2,7 @@
 use crate::{
     atom::{AtomWriter, CodegenAtom},
     bpf_handler::Handler,
+    bpf_types::BpfMap,
     config_resolver::ResolvedTask,
     string::bytes_as_str,
 };
@@ -21,10 +22,10 @@ pub struct BitmapAllocationHandlerV0<C> {
     writer: C,
 }
 
-// SAFETY: `BitmapEvent` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `BitmapEvent` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV0<C> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_BitmapAllocation_output";
+    const MAP: BpfMap = BpfMap::BitmapAllocationOutput;
     type T = BitmapEvent;
     fn on_item(&mut self, task: &ResolvedTask, data: &BitmapEvent) -> Result<()> {
         trace!("BitmapEvent from v0 handler: {data:?}");
@@ -65,10 +66,10 @@ pub struct BitmapAllocationHandlerV1<C> {
     activity_name: String,
 }
 
-// SAFETY: `BitmapEvent` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `BitmapEvent` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_BitmapAllocation_output";
+    const MAP: BpfMap = BpfMap::BitmapAllocationOutput;
     type T = BitmapEvent;
     fn on_item(&mut self, task: &ResolvedTask, data: &BitmapEvent) -> Result<()> {
         trace!("BitmapEvent from v1 handler: {data:?}");
@@ -175,7 +176,7 @@ mod test {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         }
     }

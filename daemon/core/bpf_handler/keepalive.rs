@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, CodegenAtom},
     bpf_handler::Handler,
+    bpf_types::BpfMap,
     config_resolver::ResolvedTask,
     error::UprobeStatsError,
     string::bytes_as_str,
@@ -227,10 +228,10 @@ impl<A: AtomWriter<CodegenAtom>> KeepAliveHandler<A> {
     }
 }
 
-// SAFETY: `KeepAliveEvent` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `KeepAliveEvent` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_KeepAlive_output_buf";
+    const MAP: BpfMap = BpfMap::KeepAliveOutputBuf;
     type T = KeepAliveEvent;
 
     fn on_item(&mut self, _task: &ResolvedTask, data: &KeepAliveEvent) -> Result<()> {
@@ -368,7 +369,7 @@ mod tests {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         }
     }

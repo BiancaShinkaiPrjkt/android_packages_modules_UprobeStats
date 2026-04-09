@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, Field, UnstructuredAtom, Value},
     bpf_handler::Handler,
+    bpf_types::{BpfMap, BpfProgram},
     config_resolver::ResolvedTask,
 };
 use anyhow::{anyhow, Result};
@@ -15,13 +16,11 @@ pub struct CallTimestampHandler<A> {
     writer: A,
 }
 
-// SAFETY: `CallTimestamp` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `CallTimestamp` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for CallTimestampHandler<A> {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_GenericInstrumentation_call_timestamp_buf";
-    const PROG_PATH: Option<&'static str> =
-        Some("/sys/fs/bpf/uprobestats/prog_GenericInstrumentation_uprobe_call_timestamp");
+    const MAP: BpfMap = BpfMap::GenericInstrumentationCallTimestampBuf;
+    const PROG: Option<BpfProgram> = Some(BpfProgram::GenericInstrumentationCallTimestamp);
     type T = CallTimestamp;
     fn on_item(&mut self, task: &ResolvedTask, data: &CallTimestamp) -> Result<()> {
         debug!("CallTimestamp - event: {}, timestamp_ns: {}", data.event, data.timestampNs,);
@@ -55,13 +54,11 @@ pub struct CallResultHandler<A> {
     writer: A,
 }
 
-// SAFETY: `CallResult` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `CallResult` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for CallResultHandler<A> {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_GenericInstrumentation_call_detail_buf";
-    const PROG_PATH: Option<&'static str> =
-        Some("/sys/fs/bpf/uprobestats/prog_GenericInstrumentation_uprobe_call_detail");
+    const MAP: BpfMap = BpfMap::GenericInstrumentationCallDetailBuf;
+    const PROG: Option<BpfProgram> = Some(BpfProgram::GenericInstrumentationCallDetail);
     type T = CallResult;
     fn on_item(&mut self, task: &ResolvedTask, data: &CallResult) -> Result<()> {
         debug!("CallResult - register: pc = {}", data.pc,);
@@ -122,7 +119,7 @@ mod test {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: Some(statsd_logging_config),
         }
     }
@@ -133,7 +130,7 @@ mod test {
             duration: Duration::from_secs(0),
             resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
             resolved_probes: vec![],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         }
     }

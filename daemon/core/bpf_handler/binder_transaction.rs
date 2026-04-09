@@ -1,6 +1,7 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value as AtomValue},
     bpf_handler::{get_current_timestamp_millis, DynamicInstrumentationPayloadIds, Handler},
+    bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::{AtomConfig, EventMode, ResolvedTask},
     string::bytes_as_nonempty_str,
@@ -20,16 +21,15 @@ pub struct BinderTransactionHandler<A, B> {
     bridge_service: B,
 }
 
-// SAFETY: `BinderTransaction` is a struct defined in the given `MAP_PATH`, and is guaranteed to match the
+// SAFETY: `BinderTransaction` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A, B> Handler for BinderTransactionHandler<A, B>
 where
     A: AtomWriter<UnstructuredAtom>,
     B: UprobeStatsBridgeService,
 {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_Binder_output_buf";
-    const PROG_PATH: Option<&'static str> =
-        Some("/sys/fs/bpf/uprobestats/prog_Binder_uprobe_exec_transact_internal");
+    const MAP: BpfMap = BpfMap::BinderOutputBuf;
+    const PROG: Option<BpfProgram> = Some(BpfProgram::BinderExecTransactInternal);
     type T = BinderTransaction;
     fn on_item(&mut self, task: &ResolvedTask, item: &BinderTransaction) -> Result<()> {
         let name = bytes_as_nonempty_str(&item.interface_descriptor)?;
@@ -149,6 +149,7 @@ mod test {
     use super::*;
     use crate::{
         atom::{test::TestAtomWriter, UnstructuredAtom, Value},
+        bpf_types::BpfProgram,
         bridge_service::test::TestUprobeStatsBridgeService,
         config_resolver::{
             EventMode, EventServiceConfig, ExecutableMethodFileOffsets, InterfaceConfig,
@@ -210,10 +211,10 @@ mod test {
                     container_offset: 0,
                     method_offset: 0,
                 },
-                bpf_program_path: "test_bpf".to_string(),
+                bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters,
             }],
-            bpf_map_paths: HashSet::new(),
+            bpf_maps: HashSet::new(),
             statsd_logging_config: None,
         };
         (handler, task)

@@ -13,7 +13,8 @@ use uprobestats_bpf::{bpf_perf_event_open, BpfRingBuffer};
 use uprobestats_bpf_bindgen::ProcessChange;
 use uprobestats_core::string::bytes_as_str;
 use uprobestats_core::{
-    config_resolver::{prefix_bpf, ProcessResolver, ResolvedProcess},
+    bpf_types::{InternalBpfMap, InternalBpfProgram},
+    config_resolver::{ProcessResolver, ResolvedProcess},
     timer::Timer,
 };
 use uprobestats_mainline_flags_rust as uprobestats_flags;
@@ -122,13 +123,13 @@ fn wait_for_app_start_uprobe(
 ) -> Result<ResolvedProcess> {
     let system_server_pid =
         get_pid("system_server").ok_or(anyhow!("failed to get system server pid"))?;
-    let (offsets, bpf_prog_name) = match get_ProcessRecord_makeActive_offsets() {
-        Ok(offsets) => (offsets, BPF_PROG_PROCESS_MANAGEMENT_MAKE_ACTIVE),
+    let (offsets, bpf_prog) = match get_ProcessRecord_makeActive_offsets() {
+        Ok(offsets) => (offsets, InternalBpfProgram::ProcessManagementMakeActive),
         Err(e) => {
             trace!(
                 "Could not find offsets for ProcessRecord#makeActive, trying onProcessActive: {e}"
             );
-            (get_onProcessActive_offsets()?, BPF_PROG_PROCESS_MANAGEMENT_ON_PROCESS_ACTIVE)
+            (get_onProcessActive_offsets()?, InternalBpfProgram::ProcessManagementOnProcessActive)
         }
     };
 
@@ -137,15 +138,19 @@ fn wait_for_app_start_uprobe(
         offsets.get_container_path(),
         offsets.get_method_offset().try_into()?,
         system_server_pid,
-        prefix_bpf(bpf_prog_name),
+        bpf_prog.path().to_string(),
     )?;
 
     let timer = Timer::new(duration);
     let mut ring_buffer =
-        // SAFETY: hard coded `const BPF_MAP_PROCESS_MANAGEMENT` writes the `ProcessChange` struct.
-        unsafe { BpfRingBuffer::<ProcessChange>::new(&prefix_bpf(BPF_MAP_PROCESS_MANAGEMENT))? };
+        // SAFETY: hard coded `ProcessManagementProcessChangeOutputBuf` writes the `ProcessChange` struct.
+        unsafe { BpfRingBuffer::<ProcessChange>::new(InternalBpfMap::ProcessManagementProcessChangeOutputBuf.path())? };
     while let Some(remaining_millis) = timer.remaining_millis() {
-        trace!("polling {} for {} seconds", BPF_MAP_PROCESS_MANAGEMENT, remaining_millis / 1000);
+        trace!(
+            "polling {} for {} seconds",
+            InternalBpfMap::ProcessManagementProcessChangeOutputBuf.path(),
+            remaining_millis / 1000
+        );
         let result: Result<Vec<ProcessChange>> = ring_buffer.poll(remaining_millis.try_into()?);
         let result = result?;
         for process_change in result {
@@ -232,8 +237,3 @@ const CLASS_PROCESS_PROFILE_RECORD: &str = "com.android.server.am.ProcessProfile
 const METHOD_ON_PROCESS_ACTIVE: &str = "onProcessActive";
 const METHOD_ON_PROCESS_ACTIVE_PARAMS: [&str; 2] =
     ["android.app.IApplicationThread", "com.android.server.am.ProcessStatsService"];
-
-const BPF_PROG_PROCESS_MANAGEMENT_MAKE_ACTIVE: &str = "prog_ProcessManagement_uprobe_make_active";
-const BPF_PROG_PROCESS_MANAGEMENT_ON_PROCESS_ACTIVE: &str =
-    "prog_ProcessManagement_uprobe_on_process_active";
-const BPF_MAP_PROCESS_MANAGEMENT: &str = "map_ProcessManagement_process_change_output_buf";

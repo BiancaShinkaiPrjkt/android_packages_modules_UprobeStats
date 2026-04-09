@@ -1,4 +1,5 @@
 //! Abstraction for dealing with statsd atoms.
+use crate::bpf_types::{BpfMap, BpfProgram};
 
 /// Trait for something that can write atoms. Implemented by statsd libraries, abstracted for tests.
 pub trait AtomWriter<A> {
@@ -119,18 +120,18 @@ pub enum CodegenAtom {
     UprobeStatsInternalError {
         error_type: UprobeStatsInternalErrorType,
         task_id: i64,
-        bpf_program_path: Option<&'static str>,
-        bpf_map_path: Option<&'static str>,
+        bpf_program: Option<BpfProgram>,
+        bpf_map: Option<BpfMap>,
         failure_point: i64,
     },
     UprobeStatsBpfMapPolled {
-        map_path: String,
+        bpf_map: BpfMap,
         duration_millis: i64,
         total_events: i64,
         task_id: i64,
     },
     UprobeStatsBpfAttached {
-        bpf_program_path: String,
+        bpf_program: BpfProgram,
         fully_qualified_class_name: String,
         method_name: String,
         process_name: String,

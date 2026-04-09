@@ -16,6 +16,7 @@ rust_defaults {
         "liblibc",
         "librand",
     ],
+    proc_macros: ["libpaste"],
 }
 
 rust_library {

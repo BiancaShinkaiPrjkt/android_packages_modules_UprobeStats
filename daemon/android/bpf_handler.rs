@@ -1,11 +1,11 @@
 //! Deals with fetching data BPF ring buffers ("maps").
-use crate::atom::{bpf_map_path_to_enum, write_internal_error, CodegenAtomWriter};
+use crate::atom::{bpf_map_to_polled_enum, write_internal_error, CodegenAtomWriter};
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
 use anyhow::{bail, Result};
 use log::{debug, error, trace};
-use statslog_uprobestats::{uprobe_stats_bpf_map_polled, uprobe_stats_internal_error::ErrorType};
+use statslog_uprobestats::uprobe_stats_bpf_map_polled;
 use statssocket::AStatsEventWriter;
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 use uprobestats_bpf::BpfRingBuffer;
@@ -19,8 +19,10 @@ use uprobestats_core::bpf_handler::generic_instrumentation::{
 use uprobestats_core::bpf_handler::process_management::{
     SetUidTempAllowlistStateRecordHandler, UpdateDeviceIdleTempAllowlistRecordHandler,
 };
+use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::error::{ReportedToStatsd, UprobeStatsError};
 use uprobestats_core::{
+    atom::UprobeStatsInternalErrorType,
     bpf_handler::{
         accessibility::AccessibilityHandler,
         binder_transaction::BinderTransactionHandler,
@@ -32,35 +34,28 @@ use uprobestats_core::{
     timer::Timer,
 };
 
-/// Polls the given map_path based on the existing registry of handlers.
-pub fn poll_registry(map_path: &str, task: &ResolvedTask, duration: Duration) -> Result<()> {
-    let Some(poll_loop_fn) = HANDLER_REGISTRY.get(map_path) else {
-        bail!("unsupported map_path: {}", map_path);
+/// Polls the given map based on the existing registry of handlers.
+pub fn poll_registry(map: BpfMap, task: &ResolvedTask, duration: Duration) -> Result<()> {
+    let Some(poll_loop_fn) = HANDLER_REGISTRY.get(&map) else {
+        bail!("unsupported map: {:?}", map);
     };
-    poll_loop_fn(map_path, task, duration)
+    poll_loop_fn(task, duration)
 }
 
-fn poll_loop_generic<H: Handler + Default>(
-    map_path: &str,
-    task: &ResolvedTask,
-    duration: Duration,
-) -> Result<()> {
-    if map_path != H::MAP_PATH {
-        bail!("map_path mismatch: {} != {}", map_path, H::MAP_PATH)
-    }
+fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Duration) -> Result<()> {
     let mut handler = H::default();
     let timer = Timer::new(duration);
     let mut total_events: i64 = 0;
-    // SAFETY: we've just checked that the passed `map_path` is the same as the one
-    // expected by the `Handler` implementation, which encodes how the expected type is mapped to the
+    let map_path = H::MAP.path();
+    // SAFETY: the `Handler` implementation encodes how the expected type is mapped to the
     // ring buffer's path.
     let mut ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
         write_internal_error(
-            ErrorType::ErrorTypeBpfRingBufferCreateFailed,
+            UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
             task.id,
-            H::PROG_PATH,
-            Some(map_path),
+            H::PROG,
+            Some(H::MAP),
             0,
         );
         ReportedToStatsd(e)
@@ -71,10 +66,10 @@ fn poll_loop_generic<H: Handler + Default>(
         let result = ring_buffer.poll(remaining_millis).map_err(|e| {
             error!("Failed to poll BPF ring buffer for map_path {}: {:?}", map_path, e);
             write_internal_error(
-                ErrorType::ErrorTypeBpfRingBufferPollFailed,
+                UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
                 task.id,
-                H::PROG_PATH,
-                Some(map_path),
+                H::PROG,
+                Some(H::MAP),
                 0,
             );
             ReportedToStatsd(e)
@@ -87,27 +82,21 @@ fn poll_loop_generic<H: Handler + Default>(
                 error!("Error in on_item for map_path {}: {:?}", map_path, e);
                 let (error_type, failure_point) = match e.downcast_ref::<UprobeStatsError>() {
                     Some(UprobeStatsError::BpfProgramError(point)) => {
-                        (ErrorType::ErrorTypeBpfProgramError, *point)
+                        (UprobeStatsInternalErrorType::BpfProgramError, *point)
                     }
                     Some(UprobeStatsError::BpfDataInvalid(point)) => {
-                        (ErrorType::ErrorTypeBpfRingBufferDataInvalid, *point)
+                        (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *point)
                     }
-                    _ => (ErrorType::ErrorTypeTaskExecutionFailed, 0),
+                    _ => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0),
                 };
-                write_internal_error(
-                    error_type,
-                    task.id,
-                    H::PROG_PATH,
-                    Some(map_path),
-                    failure_point,
-                );
+                write_internal_error(error_type, task.id, H::PROG, Some(H::MAP), failure_point);
                 ReportedToStatsd(e)
             })?;
         }
     }
     handler.on_finished()?;
 
-    let path_enum = bpf_map_path_to_enum(map_path);
+    let path_enum = bpf_map_to_polled_enum(H::MAP);
     if let Err(e) = uprobe_stats_bpf_map_polled::stats_write(
         path_enum,
         duration.as_millis().try_into()?,
@@ -120,7 +109,7 @@ fn poll_loop_generic<H: Handler + Default>(
 }
 
 fn register_handler<H: Handler + Default>(handler_registry: &mut HandlerRegistry) {
-    handler_registry.insert(H::MAP_PATH, poll_loop_generic::<H>);
+    handler_registry.insert(H::MAP, poll_loop_generic::<H>);
 }
 
 type BindServiceLockedHandlerImpl = BindServiceLockedHandler<

@@ -6,190 +6,192 @@ use statslog_uprobestats::{
     bind_service_locked_with_bal_flags_uids_reported, disabled_launcher_activity_uids_reported,
     set_component_enabled_setting_reported, suspicious_wakelock_behavior_reported,
     uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled, uprobe_stats_internal_error,
-    uprobe_stats_internal_error::{BpfProgram, MapPath},
+    uprobe_stats_internal_error::{BpfProgram as InternalErrorBpfProgram, MapPath},
     uprobe_stats_invocation,
 };
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 
-/// We don't want to log strings to statsd, so we convert the path to an enum.
-pub fn bpf_program_path_to_enum(path: &str) -> uprobe_stats_bpf_attached::BpfProgram {
+use uprobestats_core::bpf_types::{BpfMap, BpfProgram};
+
+/// Map BpfProgram enum to statsd BpfProgram enum for uprobe_stats_bpf_attached.
+pub fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::BpfProgram {
     use uprobe_stats_bpf_attached::BpfProgram::*;
-    // If the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
-    let filename = path.rsplit('/').next().expect("Failed to extract filename from path: {path}");
-    match filename {
-        "prog_Accessibility_uprobe_dispatch_gesture" => {
+    match p {
+        BpfProgram::AccessibilityDispatchGesture => {
             ProgAccessibilityUprobeAccessibilityServiceConnection
         }
-        "prog_Accessibility_uprobe_grant_runtime_permission" => {
+        BpfProgram::AccessibilityGrantRuntimePermission => {
             ProgAccessibilityUprobeGrantRuntimePermission
         }
-        "prog_Binder_uprobe_exec_transact_internal" => ProgBinderUprobeExecTransactInternal,
-        "prog_BitmapAllocation_uprobe_activity_perform_start" => {
+        BpfProgram::BinderExecTransactInternal => ProgBinderUprobeExecTransactInternal,
+        BpfProgram::BitmapAllocationActivityPerformStart => {
             ProgBitmapAllocationUprobeActivityPerformStart
         }
-        "prog_BitmapAllocation_uprobe_apply_free_function" => {
+        BpfProgram::BitmapAllocationApplyFreeFunction => {
             ProgBitmapAllocationUprobeApplyFreeFunction
         }
-        "prog_BitmapAllocation_uprobe_bitmap_creation_for_snapshot" => {
+        BpfProgram::BitmapAllocationBitmapCreationForSnapshot => {
             ProgBitmapAllocationUprobeBitmapCreationForSnapshot
         }
-        "prog_BitmapAllocation_uprobe_create_scaled_bitmap" => {
+        BpfProgram::BitmapAllocationCreateScaledBitmap => {
             ProgBitmapAllocationUprobeCreateScaledBitmap
         }
-        "prog_DisruptiveApp_uprobe_bind_service_locked" => ProgDisruptiveAppUprobeBindServiceLocked,
-        "prog_DisruptiveApp_uprobe_set_component_enabled_setting" => {
+        BpfProgram::DisruptiveAppBindServiceLocked => ProgDisruptiveAppUprobeBindServiceLocked,
+        BpfProgram::DisruptiveAppSetComponentEnabledSetting => {
             ProgDisruptiveAppUprobeSetComponentEnabledSetting
         }
-        "prog_GenericInstrumentation_uprobe_call_detail" => {
-            ProgGenericInstrumentationUprobeCallDetail
-        }
-        "prog_GenericInstrumentation_uprobe_call_timestamp" => {
+        BpfProgram::GenericInstrumentationCallDetail => ProgGenericInstrumentationUprobeCallDetail,
+        BpfProgram::GenericInstrumentationCallTimestamp => {
             ProgGenericInstrumentationUprobeCallTimestamp
         }
-        "prog_KeepAlive_uprobe_acquire_wake_lock_internal" => {
-            ProgKeepaliveUprobeAcquireWakeLockInternal
-        }
-        "prog_KeepAlive_uprobe_release_wake_lock_internal" => {
-            ProgKeepaliveUprobeReleaseWakeLockInternal
-        }
-        _ => {
-            error!("Unspecified program_path filename: {}", filename);
+        BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
+        BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
+        // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
+        // Keep the compiler happy until we can delete them.
+        BpfProgram::ProcessManagementSetUidTempAllowlistState
+        | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist => {
             UprobeStatsBpfProgramUnspecified
         }
+        #[cfg(feature = "art-test")]
+        BpfProgram::ArtTestStartActivityAsUser
+        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
     }
 }
 
-/// We don't want to log strings to statsd, so we convert the path to an enum.
-pub fn bpf_map_path_to_enum(map_path: &str) -> uprobe_stats_bpf_map_polled::MapPath {
+/// Map BpfMap enum to statsd MapPath enum for uprobe_stats_bpf_map_polled.
+pub fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
     use uprobe_stats_bpf_map_polled::MapPath::*;
-    // If the path is /not/a/valid/path/at/all, that is totally unexpected and should panic.
-    let filename =
-        map_path.rsplit('/').next().expect("Failed to extract filename from map_path: {map_path}");
-    match filename {
-        "map_Accessibility_output_buf" => BpfMapPathAccessibilityOutputBuf,
-        "map_Binder_output_buf" => BpfMapPathBinderOutputBuf,
-        "map_BitmapAllocation_output" => BpfMapPathBitmapAllocationOutput,
-        "map_DisruptiveApp_BindServiceLocked_output_buf" => {
+    match m {
+        BpfMap::AccessibilityOutputBuf => BpfMapPathAccessibilityOutputBuf,
+        BpfMap::BinderOutputBuf => BpfMapPathBinderOutputBuf,
+        BpfMap::BitmapAllocationOutput => BpfMapPathBitmapAllocationOutput,
+        BpfMap::DisruptiveAppBindServiceLockedOutputBuf => {
             BpfMapPathDisruptiveAppBindServiceLockedOutputBuf
         }
-        "map_DisruptiveApp_ComponentEnabledSetting_output_buf" => {
+        BpfMap::DisruptiveAppComponentEnabledSettingOutputBuf => {
             BpfMapPathDisruptiveAppComponentEnabledSettingOutputBuf
         }
-        "map_GenericInstrumentation_call_detail_buf" => {
+        BpfMap::GenericInstrumentationCallDetailBuf => {
             BpfMapPathGenericInstrumentationCallDetailBuf
         }
-        "map_GenericInstrumentation_call_timestamp_buf" => {
+        BpfMap::GenericInstrumentationCallTimestampBuf => {
             BpfMapPathGenericInstrumentationCallTimestampBuf
         }
-        "map_KeepAlive_output_buf" => BpfMapPathKeepaliveOutputBuf,
-        _ => {
-            error!("Unspecified map_path filename: {}", filename);
+        BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
+        // These two are used in tests, but not actively used in production (thus, mapping to Unspecified).
+        // Keep the compiler happy until we can delete them.
+        BpfMap::ProcessManagementOutputBuf
+        | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
+            UprobeStatsBpfMapPathUnspecified
+        }
+        #[cfg(feature = "art-test")]
+        BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
             UprobeStatsBpfMapPathUnspecified
         }
     }
 }
 
-/// Unfortunate that this needs to exist.
-/// stats-log-api-gen duplicates the enum definition
-/// into every module that uses it, making them distinct types in Rust even though they
-/// originate from the same proto enum.
-pub fn to_internal_error_bpf_attached_program(
-    p: uprobe_stats_bpf_attached::BpfProgram,
-) -> uprobe_stats_internal_error::BpfProgram {
-    use uprobe_stats_bpf_attached::BpfProgram as Attached;
-    use uprobe_stats_internal_error::BpfProgram as InternalError;
+/// Map BpfProgram to statsd BpfProgram enum for uprobe_stats_internal_error.
+fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram {
+    use InternalErrorBpfProgram::*;
     match p {
-        Attached::UprobeStatsBpfProgramUnspecified => {
-            InternalError::UprobeStatsBpfProgramUnspecified
+        BpfProgram::AccessibilityDispatchGesture => {
+            ProgAccessibilityUprobeAccessibilityServiceConnection
         }
-        Attached::ProgAccessibilityUprobeAccessibilityServiceConnection => {
-            InternalError::ProgAccessibilityUprobeAccessibilityServiceConnection
+        BpfProgram::AccessibilityGrantRuntimePermission => {
+            ProgAccessibilityUprobeGrantRuntimePermission
         }
-        Attached::ProgAccessibilityUprobeGrantRuntimePermission => {
-            InternalError::ProgAccessibilityUprobeGrantRuntimePermission
+        BpfProgram::BinderExecTransactInternal => ProgBinderUprobeExecTransactInternal,
+        BpfProgram::BitmapAllocationActivityPerformStart => {
+            ProgBitmapAllocationUprobeActivityPerformStart
         }
-        Attached::ProgBinderUprobeExecTransactInternal => {
-            InternalError::ProgBinderUprobeExecTransactInternal
+        BpfProgram::BitmapAllocationApplyFreeFunction => {
+            ProgBitmapAllocationUprobeApplyFreeFunction
         }
-        Attached::ProgBitmapAllocationOutput => InternalError::ProgBitmapAllocationOutput,
-        Attached::ProgBitmapAllocationUprobeActivityPerformStart => {
-            InternalError::ProgBitmapAllocationUprobeActivityPerformStart
+        BpfProgram::BitmapAllocationBitmapCreationForSnapshot => {
+            ProgBitmapAllocationUprobeBitmapCreationForSnapshot
         }
-        Attached::ProgBitmapAllocationUprobeApplyFreeFunction => {
-            InternalError::ProgBitmapAllocationUprobeApplyFreeFunction
+        BpfProgram::BitmapAllocationCreateScaledBitmap => {
+            ProgBitmapAllocationUprobeCreateScaledBitmap
         }
-        Attached::ProgBitmapAllocationUprobeBitmapCreationForSnapshot => {
-            InternalError::ProgBitmapAllocationUprobeBitmapCreationForSnapshot
+        BpfProgram::DisruptiveAppBindServiceLocked => ProgDisruptiveAppUprobeBindServiceLocked,
+        BpfProgram::DisruptiveAppSetComponentEnabledSetting => {
+            ProgDisruptiveAppUprobeSetComponentEnabledSetting
         }
-        Attached::ProgBitmapAllocationUprobeCreateScaledBitmap => {
-            InternalError::ProgBitmapAllocationUprobeCreateScaledBitmap
+        BpfProgram::GenericInstrumentationCallDetail => ProgGenericInstrumentationUprobeCallDetail,
+        BpfProgram::GenericInstrumentationCallTimestamp => {
+            ProgGenericInstrumentationUprobeCallTimestamp
         }
-        Attached::ProgDisruptiveAppUprobeBindServiceLocked => {
-            InternalError::ProgDisruptiveAppUprobeBindServiceLocked
+        BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
+        BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
+        // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
+        // Keep the compiler happy until we can delete them.
+        BpfProgram::ProcessManagementSetUidTempAllowlistState
+        | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist => {
+            UprobeStatsBpfProgramUnspecified
         }
-        Attached::ProgDisruptiveAppUprobeSetComponentEnabledSetting => {
-            InternalError::ProgDisruptiveAppUprobeSetComponentEnabledSetting
+        #[cfg(feature = "art-test")]
+        BpfProgram::ArtTestStartActivityAsUser
+        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
+    }
+}
+
+/// Map BpfMap to statsd MapPath enum for uprobe_stats_internal_error.
+fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
+    use MapPath::*;
+    match m {
+        BpfMap::AccessibilityOutputBuf => BpfMapPathAccessibilityOutputBuf,
+        BpfMap::BinderOutputBuf => BpfMapPathBinderOutputBuf,
+        BpfMap::BitmapAllocationOutput => BpfMapPathBitmapAllocationOutput,
+        BpfMap::DisruptiveAppBindServiceLockedOutputBuf => {
+            BpfMapPathDisruptiveAppBindServiceLockedOutputBuf
         }
-        Attached::ProgGenericInstrumentationUprobeCallDetail => {
-            InternalError::ProgGenericInstrumentationUprobeCallDetail
+        BpfMap::DisruptiveAppComponentEnabledSettingOutputBuf => {
+            BpfMapPathDisruptiveAppComponentEnabledSettingOutputBuf
         }
-        Attached::ProgGenericInstrumentationUprobeCallTimestamp => {
-            InternalError::ProgGenericInstrumentationUprobeCallTimestamp
+        BpfMap::GenericInstrumentationCallDetailBuf => {
+            BpfMapPathGenericInstrumentationCallDetailBuf
         }
-        Attached::ProgKeepaliveUprobeAcquireWakeLockInternal => {
-            InternalError::ProgKeepaliveUprobeAcquireWakeLockInternal
+        BpfMap::GenericInstrumentationCallTimestampBuf => {
+            BpfMapPathGenericInstrumentationCallTimestampBuf
         }
-        Attached::ProgKeepaliveUprobeReleaseWakeLockInternal => {
-            InternalError::ProgKeepaliveUprobeReleaseWakeLockInternal
+        BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
+        // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
+        // Keep the compiler happy until we can delete them.
+        BpfMap::ProcessManagementOutputBuf
+        | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
+            UprobeStatsBpfMapPathUnspecified
+        }
+        #[cfg(feature = "art-test")]
+        BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
+            UprobeStatsBpfMapPathUnspecified
         }
     }
 }
 
-/// Unfortunate that this needs to exist.
-/// stats-log-api-gen duplicates the enum definition
-/// into every module that uses it, making them distinct types in Rust even though they
-/// originate from the same proto enum.
-pub fn to_internal_error_bpf_map_polled_path(
-    p: uprobe_stats_bpf_map_polled::MapPath,
-) -> uprobe_stats_internal_error::MapPath {
-    use uprobe_stats_bpf_map_polled::MapPath as Polled;
-    use uprobe_stats_internal_error::MapPath as InternalError;
-    match p {
-        Polled::UprobeStatsBpfMapPathUnspecified => InternalError::UprobeStatsBpfMapPathUnspecified,
-        Polled::BpfMapPathAccessibilityOutputBuf => InternalError::BpfMapPathAccessibilityOutputBuf,
-        Polled::BpfMapPathBinderOutputBuf => InternalError::BpfMapPathBinderOutputBuf,
-        Polled::BpfMapPathBitmapAllocationOutput => InternalError::BpfMapPathBitmapAllocationOutput,
-        Polled::BpfMapPathDisruptiveAppBindServiceLockedOutputBuf => {
-            InternalError::BpfMapPathDisruptiveAppBindServiceLockedOutputBuf
-        }
-        Polled::BpfMapPathDisruptiveAppComponentEnabledSettingOutputBuf => {
-            InternalError::BpfMapPathDisruptiveAppComponentEnabledSettingOutputBuf
-        }
-        Polled::BpfMapPathGenericInstrumentationCallDetailBuf => {
-            InternalError::BpfMapPathGenericInstrumentationCallDetailBuf
-        }
-        Polled::BpfMapPathGenericInstrumentationCallTimestampBuf => {
-            InternalError::BpfMapPathGenericInstrumentationCallTimestampBuf
-        }
-        Polled::BpfMapPathKeepaliveOutputBuf => InternalError::BpfMapPathKeepaliveOutputBuf,
-    }
+/// Write an internal error atom to statsd (simple version).
+pub fn write_simple_internal_error(
+    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
+    task_id: i64,
+) {
+    write_internal_error(error_type, task_id, None, None, 0);
 }
 
 /// Write an internal error atom to statsd.
 pub fn write_internal_error(
-    error_type: uprobe_stats_internal_error::ErrorType,
+    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
     task_id: i64,
-    bpf_program_path: Option<&str>,
-    bpf_map_path: Option<&str>,
+    bpf_program: Option<BpfProgram>,
+    bpf_map: Option<BpfMap>,
     failure_point: i64,
 ) {
-    use uprobe_stats_internal_error::{BpfProgram, MapPath};
-    let bpf_program_enum = match bpf_program_path {
-        Some(path) => to_internal_error_bpf_attached_program(bpf_program_path_to_enum(path)),
-        None => BpfProgram::UprobeStatsBpfProgramUnspecified,
+    let error_type = convert_to_internal_error_type_enum(error_type);
+    let bpf_program_enum = match bpf_program {
+        Some(p) => bpf_program_to_internal_error_enum(p),
+        None => InternalErrorBpfProgram::UprobeStatsBpfProgramUnspecified,
     };
-    let map_path_enum = match bpf_map_path {
-        Some(path) => to_internal_error_bpf_map_polled_path(bpf_map_path_to_enum(path)),
+    let map_path_enum = match bpf_map {
+        Some(m) => bpf_map_to_internal_error_enum(m),
         None => MapPath::UprobeStatsBpfMapPathUnspecified,
     };
 
@@ -303,18 +305,16 @@ impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
             CodegenAtom::UprobeStatsInternalError {
                 error_type,
                 task_id,
-                bpf_program_path,
-                bpf_map_path,
+                bpf_program,
+                bpf_map,
                 failure_point,
             } => {
-                let bpf_program_enum = match bpf_program_path {
-                    Some(path) => {
-                        to_internal_error_bpf_attached_program(bpf_program_path_to_enum(path))
-                    }
-                    None => BpfProgram::UprobeStatsBpfProgramUnspecified,
+                let bpf_program_enum = match bpf_program {
+                    Some(p) => bpf_program_to_internal_error_enum(p),
+                    None => InternalErrorBpfProgram::UprobeStatsBpfProgramUnspecified,
                 };
-                let map_path_enum = match bpf_map_path {
-                    Some(path) => to_internal_error_bpf_map_polled_path(bpf_map_path_to_enum(path)),
+                let map_path_enum = match bpf_map {
+                    Some(m) => bpf_map_to_internal_error_enum(m),
                     None => MapPath::UprobeStatsBpfMapPathUnspecified,
                 };
 
@@ -327,24 +327,24 @@ impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
                 )
             }
             CodegenAtom::UprobeStatsBpfMapPolled {
-                map_path,
+                bpf_map,
                 duration_millis,
                 total_events,
                 task_id,
             } => uprobe_stats_bpf_map_polled::stats_write(
-                bpf_map_path_to_enum(&map_path),
+                bpf_map_to_polled_enum(bpf_map),
                 duration_millis,
                 total_events,
                 task_id,
             ),
             CodegenAtom::UprobeStatsBpfAttached {
-                bpf_program_path,
+                bpf_program,
                 fully_qualified_class_name,
                 method_name,
                 process_name,
                 task_id,
             } => uprobe_stats_bpf_attached::stats_write(
-                bpf_program_path_to_enum(&bpf_program_path),
+                bpf_program_to_attached_enum(bpf_program),
                 &fully_qualified_class_name,
                 &method_name,
                 &process_name,

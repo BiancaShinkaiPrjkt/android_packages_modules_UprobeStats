@@ -1,13 +1,14 @@
 //! UprobeStatsService is a binder service that receives task configurations from the statsd
 //! process and starts tasks according to the configuration.
-use crate::{atom::write_internal_error, task, task::GlobalState};
+use crate::{atom::write_simple_internal_error, task, task::GlobalState};
 use binder::{Interface, Status};
 use log::{error, trace};
-use statslog_uprobestats::{uprobe_stats_internal_error::ErrorType, uprobe_stats_invocation};
+use statslog_uprobestats::uprobe_stats_invocation;
 use std::{
     sync::{Arc, Mutex},
     thread,
 };
+use uprobestats_core::atom::UprobeStatsInternalErrorType;
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::IUprobeStatsService;
 
 /// The name of the UprobeStatsService.
@@ -43,13 +44,10 @@ impl IUprobeStatsService for UprobeStatsService {
             let task = match task::resolve_config(&config) {
                 Ok(task) => task,
                 Err(e) => {
-                    write_internal_error(
-                        ErrorType::ErrorTypeConfigParseFailed,
+                    write_simple_internal_error(
+                        UprobeStatsInternalErrorType::ConfigParseFailed,
                         // `None` means the error was not for a specific task. Write -1 to signify that.
                         e.task_id().unwrap_or(-1),
-                        None,
-                        None,
-                        0,
                     );
                     error!("{e}");
                     return;
@@ -60,7 +58,10 @@ impl IUprobeStatsService for UprobeStatsService {
             {
                 let mut state = state.lock().unwrap();
                 if let Err(e) = task::update_polled_bpf_maps(&mut state, &task) {
-                    write_internal_error(ErrorType::ErrorTypeTaskConflict, task.id, None, None, 0);
+                    write_simple_internal_error(
+                        UprobeStatsInternalErrorType::TaskConflict,
+                        task.id,
+                    );
                     error!("{e}");
                     return;
                 }

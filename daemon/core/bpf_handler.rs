@@ -1,4 +1,5 @@
 //! Handles the data emitted from eBPF programs via their associated maps.
+use crate::bpf_types::{BpfMap, BpfProgram};
 use crate::config_resolver::ResolvedTask;
 use anyhow::Result;
 use std::{collections::HashMap, fmt::Debug, time::Duration};
@@ -22,14 +23,14 @@ pub mod process_management;
 
 /// Interface for reading items out of a BPF ring buffer.
 /// # Safety
-/// There *must* exist a BPF ring buffer at the path represented by `MAP_PATH`
+/// There *must* exist a BPF ring buffer at the path represented by `MAP.path()`
 /// which holds items of type `Handler::T`.
 pub unsafe trait Handler {
-    /// The path to the BPF map backing this handler.
-    const MAP_PATH: &'static str;
-    /// The path of the BPF program associated with this handler, IIF it's  a 1:1 relationship.
-    const PROG_PATH: Option<&'static str> = None;
-    /// The type of value emitted by the map at `MAP_PATH`.
+    /// The BPF map backing this handler.
+    const MAP: BpfMap;
+    /// The BPF program associated with this handler, IIF it's a 1:1 relationship.
+    const PROG: Option<BpfProgram> = None;
+    /// The type of value emitted by the map at `MAP.path()`.
     type T: Debug + Copy;
     /// Handle an individual item emitted from the map.
     fn on_item(&mut self, task: &ResolvedTask, data: &Self::T) -> Result<()>;
@@ -40,9 +41,7 @@ pub unsafe trait Handler {
 }
 
 /// A registry of handlers for events emitted by eBPF programs.
-///
-/// The key into the registry is expecte to be a valid BPF map on the filesystem.
-pub type HandlerRegistry = HashMap<&'static str, fn(&str, &ResolvedTask, Duration) -> Result<()>>;
+pub type HandlerRegistry = HashMap<BpfMap, fn(&ResolvedTask, Duration) -> Result<()>>;
 
 enum DynamicInstrumentationPayloadIds {
     BinderTransaction = 1,

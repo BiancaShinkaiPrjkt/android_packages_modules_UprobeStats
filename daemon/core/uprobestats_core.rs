@@ -2,6 +2,7 @@
 pub mod atom;
 pub mod bpf_handler;
 pub mod bpf_map;
+pub mod bpf_types;
 pub mod bridge_service;
 pub mod config_resolver;
 pub mod device_properties;
