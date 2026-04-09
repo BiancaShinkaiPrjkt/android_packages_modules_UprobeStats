@@ -9,7 +9,6 @@ use statslog_uprobestats::uprobe_stats_bpf_map_polled;
 use statssocket::AStatsEventWriter;
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 use uprobestats_bpf::BpfRingBuffer;
-use uprobestats_core::bpf_handler::art_test::{AotHandler, JitHandler};
 use uprobestats_core::bpf_handler::bitmap_allocation::{
     BitmapAllocationHandlerV0, BitmapAllocationHandlerV1,
 };
@@ -154,7 +153,9 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
             register_handler::<ComponentEnabledSettingHandlerImpl>(&mut map);
         }
     }
-    if cfg!(feature = "art-test") {
+    #[cfg(feature = "art-test")]
+    {
+        use uprobestats_core::bpf_handler::art_test::{AotHandler, JitHandler};
         register_handler::<JitHandler<AStatsEventWriter>>(&mut map);
         register_handler::<AotHandler<AStatsEventWriter>>(&mut map);
     }
