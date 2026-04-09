@@ -8,4 +8,5 @@ pub mod config_resolver;
 pub mod device_properties;
 pub mod error;
 pub mod string;
+pub mod task;
 pub mod timer;
