@@ -1,14 +1,14 @@
 //! Deals with fetching data BPF ring buffers ("maps").
-use crate::atom::{bpf_map_to_polled_enum, write_internal_error, CodegenAtomWriter};
+use crate::atom::CodegenAtomWriter;
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
 use anyhow::{bail, Result};
 use log::{debug, error, trace};
-use statslog_uprobestats::uprobe_stats_bpf_map_polled;
 use statssocket::AStatsEventWriter;
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 use uprobestats_bpf::BpfRingBuffer;
+use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 use uprobestats_core::bpf_handler::bitmap_allocation::{
     BitmapAllocationHandlerV0, BitmapAllocationHandlerV1,
 };
@@ -43,6 +43,7 @@ pub fn poll_registry(map: BpfMap, task: &ResolvedTask, duration: Duration) -> Re
 
 fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Duration) -> Result<()> {
     let mut handler = H::default();
+    let mut writer = CodegenAtomWriter::default();
     let timer = Timer::new(duration);
     let mut total_events: i64 = 0;
     let map_path = H::MAP.path();
@@ -50,13 +51,13 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
     // ring buffer's path.
     let mut ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
-        write_internal_error(
-            UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
-            task.id,
-            H::PROG,
-            Some(H::MAP),
-            0,
-        );
+        writer.write(CodegenAtom::UprobeStatsInternalError {
+            error_type: UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
+            task_id: task.id,
+            bpf_program: H::PROG,
+            bpf_map: Some(H::MAP),
+            failure_point: 0,
+        });
         ReportedToStatsd(e)
     })?;
     while let Some(remaining_millis) = timer.remaining_millis() {
@@ -64,13 +65,13 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
         debug!("polling {} for {} seconds", map_path, remaining_millis / 1000);
         let result = ring_buffer.poll(remaining_millis).map_err(|e| {
             error!("Failed to poll BPF ring buffer for map_path {}: {:?}", map_path, e);
-            write_internal_error(
-                UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
-                task.id,
-                H::PROG,
-                Some(H::MAP),
-                0,
-            );
+            writer.write(CodegenAtom::UprobeStatsInternalError {
+                error_type: UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
+                task_id: task.id,
+                bpf_program: H::PROG,
+                bpf_map: Some(H::MAP),
+                failure_point: 0,
+            });
             ReportedToStatsd(e)
         })?;
 
@@ -88,22 +89,25 @@ fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Durati
                     }
                     _ => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0),
                 };
-                write_internal_error(error_type, task.id, H::PROG, Some(H::MAP), failure_point);
+                writer.write(CodegenAtom::UprobeStatsInternalError {
+                    error_type,
+                    task_id: task.id,
+                    bpf_program: H::PROG,
+                    bpf_map: Some(H::MAP),
+                    failure_point,
+                });
                 ReportedToStatsd(e)
             })?;
         }
     }
     handler.on_finished()?;
 
-    let path_enum = bpf_map_to_polled_enum(H::MAP);
-    if let Err(e) = uprobe_stats_bpf_map_polled::stats_write(
-        path_enum,
-        duration.as_millis().try_into()?,
+    writer.write(CodegenAtom::UprobeStatsBpfMapPolled {
+        bpf_map: H::MAP,
+        duration_millis: duration.as_millis().try_into()?,
         total_events,
-        task.id,
-    ) {
-        error!("Failed to write uprobe_stats_bpf_map_polled atom: {:?}", e);
-    };
+        task_id: task.id,
+    });
     Ok(())
 }
 
