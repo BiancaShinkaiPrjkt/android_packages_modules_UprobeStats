@@ -14,7 +14,7 @@ use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 use uprobestats_core::bpf_types::{BpfMap, BpfProgram};
 
 /// Map BpfProgram enum to statsd BpfProgram enum for uprobe_stats_bpf_attached.
-pub fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::BpfProgram {
+fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::BpfProgram {
     use uprobe_stats_bpf_attached::BpfProgram::*;
     match p {
         BpfProgram::AccessibilityDispatchGesture => {
@@ -59,7 +59,7 @@ pub fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached:
 }
 
 /// Map BpfMap enum to statsd MapPath enum for uprobe_stats_bpf_map_polled.
-pub fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
+fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
     use uprobe_stats_bpf_map_polled::MapPath::*;
     match m {
         BpfMap::AccessibilityOutputBuf => BpfMapPathAccessibilityOutputBuf,
@@ -166,43 +166,6 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
         BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
             UprobeStatsBpfMapPathUnspecified
         }
-    }
-}
-
-/// Write an internal error atom to statsd (simple version).
-pub fn write_simple_internal_error(
-    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
-    task_id: i64,
-) {
-    write_internal_error(error_type, task_id, None, None, 0);
-}
-
-/// Write an internal error atom to statsd.
-pub fn write_internal_error(
-    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
-    task_id: i64,
-    bpf_program: Option<BpfProgram>,
-    bpf_map: Option<BpfMap>,
-    failure_point: i64,
-) {
-    let error_type = convert_to_internal_error_type_enum(error_type);
-    let bpf_program_enum = match bpf_program {
-        Some(p) => bpf_program_to_internal_error_enum(p),
-        None => InternalErrorBpfProgram::UprobeStatsBpfProgramUnspecified,
-    };
-    let map_path_enum = match bpf_map {
-        Some(m) => bpf_map_to_internal_error_enum(m),
-        None => MapPath::UprobeStatsBpfMapPathUnspecified,
-    };
-
-    if let Err(e) = uprobe_stats_internal_error::stats_write(
-        error_type,
-        task_id,
-        bpf_program_enum,
-        map_path_enum,
-        failure_point,
-    ) {
-        error!("Failed to write uprobe_stats_internal_error atom: {:?}", e);
     }
 }
 

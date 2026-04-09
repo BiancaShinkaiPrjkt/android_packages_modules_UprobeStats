@@ -1,14 +1,16 @@
 //! UprobeStatsService is a binder service that receives task configurations from the statsd
 //! process and starts tasks according to the configuration.
-use crate::{atom::write_simple_internal_error, task, task::GlobalState};
+use crate::{atom::CodegenAtomWriter, task, task::GlobalState};
 use binder::{Interface, Status};
 use log::{error, trace};
-use statslog_uprobestats::uprobe_stats_invocation;
 use std::{
     sync::{Arc, Mutex},
     thread,
 };
-use uprobestats_core::atom::UprobeStatsInternalErrorType;
+use uprobestats_core::atom::{
+    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
+    UprobeStatsInvocationType,
+};
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::IUprobeStatsService;
 
 /// The name of the UprobeStatsService.
@@ -32,11 +34,9 @@ impl Interface for UprobeStatsService {}
 impl IUprobeStatsService for UprobeStatsService {
     fn startTasks(&self, config: &[u8]) -> Result<(), Status> {
         trace!("received startTasks call");
-        if let Err(e) = uprobe_stats_invocation::stats_write(
-            uprobe_stats_invocation::InvocationType::InvocationTypeStartTasksReceived,
-        ) {
-            error!("Failed to write uprobe_stats_invocation atom for start tasks received: {e:?}");
-        };
+        CodegenAtomWriter::default().write(CodegenAtom::UprobeStatsInvocation {
+            invocation_type: UprobeStatsInvocationType::StartTasksReceived,
+        });
 
         let config = config.to_vec();
         let state = self.state.clone();
@@ -44,10 +44,13 @@ impl IUprobeStatsService for UprobeStatsService {
             let task = match task::resolve_config(&config) {
                 Ok(task) => task,
                 Err(e) => {
-                    write_simple_internal_error(
-                        UprobeStatsInternalErrorType::ConfigParseFailed,
-                        // `None` means the error was not for a specific task. Write -1 to signify that.
-                        e.task_id().unwrap_or(-1),
+                    CodegenAtomWriter::default().write(
+                        InternalErrorBuilder::new(
+                            UprobeStatsInternalErrorType::ConfigParseFailed,
+                            // `None` means the error was not for a specific task. Write -1 to signify that.
+                            e.task_id().unwrap_or(-1),
+                        )
+                        .build(),
                     );
                     error!("{e}");
                     return;
@@ -58,9 +61,12 @@ impl IUprobeStatsService for UprobeStatsService {
             {
                 let mut state = state.lock().unwrap();
                 if let Err(e) = task::update_polled_bpf_maps(&mut state, &task) {
-                    write_simple_internal_error(
-                        UprobeStatsInternalErrorType::TaskConflict,
-                        task.id,
+                    CodegenAtomWriter::default().write(
+                        InternalErrorBuilder::new(
+                            UprobeStatsInternalErrorType::TaskConflict,
+                            task.id,
+                        )
+                        .build(),
                     );
                     error!("{e}");
                     return;

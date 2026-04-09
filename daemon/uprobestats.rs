@@ -4,7 +4,6 @@ use atrace::{atrace_begin, atrace_end, AtraceTag};
 use binder::{register_lazy_service, BinderFeatures, ProcessState};
 use log::{error, trace, LevelFilter};
 use rustutils::android::system_properties;
-use statslog_uprobestats::uprobe_stats_invocation;
 use std::{
     cmp::{max, min},
     fs::File,
@@ -14,11 +13,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 use uprobestats_android::{
-    atom::write_simple_internal_error,
+    atom::CodegenAtomWriter,
     is_at_least_cinnamon_bun, is_user_build, task,
     uprobestats_service::{UprobeStatsService, UPROBESTATS_SERVICE_NAME},
 };
-use uprobestats_core::atom::UprobeStatsInternalErrorType;
+use uprobestats_core::atom::{
+    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
+    UprobeStatsInvocationType,
+};
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::BnUprobeStatsService;
 
 fn main() {
@@ -43,11 +45,9 @@ fn main() {
 fn main_impl() -> Result<()> {
     trace!("started");
 
-    if let Err(e) = uprobe_stats_invocation::stats_write(
-        uprobe_stats_invocation::InvocationType::InvocationTypeServiceStarted,
-    ) {
-        error!("Failed to write uprobe_stats_invocation atom: {:?}", e);
-    };
+    CodegenAtomWriter::default().write(CodegenAtom::UprobeStatsInvocation {
+        invocation_type: UprobeStatsInvocationType::ServiceStarted,
+    });
 
     ProcessState::start_thread_pool();
     trace!("initial flag check done and tread pool started");
@@ -68,17 +68,22 @@ fn handle_tasks() -> Result<()> {
     if !is_at_least_cinnamon_bun() {
         let config_bytes = file_path_to_bytes("/data/misc/uprobestats-configs/config")?;
         let task = task::resolve_config(&config_bytes).inspect_err(|e| {
-            write_simple_internal_error(
-                UprobeStatsInternalErrorType::ConfigParseFailed,
-                // `None` means the error was not for a specific task. Write -1 to signify that.
-                e.task_id().unwrap_or(-1),
+            CodegenAtomWriter::default().write(
+                InternalErrorBuilder::new(
+                    UprobeStatsInternalErrorType::ConfigParseFailed,
+                    e.task_id().unwrap_or(-1),
+                )
+                .build(),
             );
         })?;
 
         let mut state = state.lock().unwrap();
 
         task::update_polled_bpf_maps(&mut state, &task).inspect_err(|_| {
-            write_simple_internal_error(UprobeStatsInternalErrorType::TaskConflict, task.id);
+            CodegenAtomWriter::default().write(
+                InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskConflict, task.id)
+                    .build(),
+            );
         })?;
         task::execute(&task);
         task::cleanup_polled_bpf_maps(&mut state, &task);
