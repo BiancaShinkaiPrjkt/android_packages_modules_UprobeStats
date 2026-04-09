@@ -149,7 +149,7 @@ pub enum UprobeStatsInvocationType {
 
 // mirrors the same enum in uprobestats_extension_atoms.proto
 #[allow(missing_docs)]
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum UprobeStatsInternalErrorType {
     BinderFilterCleanupFailed,
     BinderFilterSetupFailed,
@@ -161,6 +161,51 @@ pub enum UprobeStatsInternalErrorType {
     ConfigParseFailed,
     TaskConflict,
     TaskExecutionFailed,
+}
+
+/// Builder for `CodegenAtom::UprobeStatsInternalError`.
+pub struct InternalErrorBuilder {
+    error_type: UprobeStatsInternalErrorType,
+    task_id: i64,
+    bpf_program: Option<BpfProgram>,
+    bpf_map: Option<BpfMap>,
+    failure_point: i64,
+}
+
+impl InternalErrorBuilder {
+    /// Create a new builder with the required fields.
+    pub fn new(error_type: UprobeStatsInternalErrorType, task_id: i64) -> Self {
+        Self { error_type, task_id, bpf_program: None, bpf_map: None, failure_point: 0 }
+    }
+
+    /// Set the BPF program associated with the error.
+    pub fn with_bpf_program(mut self, bpf_program: BpfProgram) -> Self {
+        self.bpf_program = Some(bpf_program);
+        self
+    }
+
+    /// Set the BPF map associated with the error.
+    pub fn with_bpf_map(mut self, bpf_map: BpfMap) -> Self {
+        self.bpf_map = Some(bpf_map);
+        self
+    }
+
+    /// Set the failure point offset for the error.
+    pub fn with_failure_point(mut self, failure_point: i64) -> Self {
+        self.failure_point = failure_point;
+        self
+    }
+
+    /// Build the `CodegenAtom`.
+    pub fn build(self) -> CodegenAtom {
+        CodegenAtom::UprobeStatsInternalError {
+            error_type: self.error_type,
+            task_id: self.task_id,
+            bpf_program: self.bpf_program,
+            bpf_map: self.bpf_map,
+            failure_point: self.failure_point,
+        }
+    }
 }
 
 #[cfg(test)]
