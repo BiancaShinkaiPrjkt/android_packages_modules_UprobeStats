@@ -6,23 +6,21 @@ use crate::{
 };
 use anyhow::{anyhow, bail, Result};
 use binder::LazyServiceGuard;
-use log::{debug, error, info, trace};
+use log::{error, trace};
 use std::{
     collections::{HashMap, HashSet},
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::OwnedFd,
     sync::MutexGuard,
-    thread,
 };
 use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
-use uprobestats_core::atom::{
-    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
-};
+use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::config_resolver::{
     self, ConfigError, InterfaceConfig, ResolvedProbe, ResolvedTask,
 };
 use uprobestats_core::error::{ReportedToStatsd, UprobeStatsError};
+use uprobestats_core::task::attach_probes_and_poll_maps;
 use uprobestats_core::task::TaskInterface;
 
 /// The global state for the uprobestats daemon process.
@@ -116,7 +114,12 @@ pub fn update_polled_bpf_maps(
 pub fn execute(task: &ResolvedTask) {
     match setup_binder_transaction_filters(&task.resolved_probes) {
         Ok(map) => {
-            if let Err(e) = attach_probes_and_poll_maps(task, &AndroidTaskInterface) {
+            if let Err(e) = attach_probes_and_poll_maps(
+                task,
+                &AndroidTaskInterface,
+                &mut CodegenAtomWriter::default(),
+                poll_registry,
+            ) {
                 if !e.is::<ReportedToStatsd>() && !e.is::<UprobeStatsError>() {
                     CodegenAtomWriter::default().write(
                         InternalErrorBuilder::new(
@@ -186,105 +189,6 @@ fn write_binder_transaction_filter_to_binder_bpf_map(
         binder_interface_bpf_map.put(interface_name, &method_ids, UpdateMapElemFlags::Insert)?;
         trace!("wrote {interface_name}:{:?} to binder interface bpf map", method_ids);
     }
-    Ok(())
-}
-
-/// Step 3b: executes the blocking, long-running part of a task:
-/// - attaches the BPF probes
-/// - polls the BPF maps for the specified duration
-fn attach_probes_and_poll_maps(
-    task: &ResolvedTask,
-    backend: &impl TaskInterface<Fd = OwnedFd>,
-) -> Result<()> {
-    // Discard maps before attaching probes to ensure a clean slate.
-    for map in &task.bpf_maps {
-        if backend.discard_ring_buffer(map.path())? {
-            info!("discarded stale values from map path {}", map.path());
-        }
-    }
-
-    // keep the fds in scope so they don't get closed immediately. They will be closed when they
-    // go out of scope at the end of this function.
-    let _perf_event_fds: Vec<OwnedFd> = task
-        .resolved_probes
-        .iter()
-        .map(|probe| -> Result<OwnedFd> {
-            debug!(
-                "attaching bpf {} to {} at {}",
-                probe.bpf_program.path(),
-                &probe.offsets.container_path,
-                &probe.offsets.method_offset
-            );
-            let fd = backend
-                .attach_uprobe(
-                    probe.offsets.container_path.clone(),
-                    probe.offsets.method_offset.try_into()?,
-                    task.resolved_process.pid,
-                    probe.bpf_program.path().to_string(),
-                )
-                .map_err(|e| {
-                    error!(
-                        "Failed to open BPF perf event for map_path {}: {:?}",
-                        probe.bpf_program.path(),
-                        e
-                    );
-                    CodegenAtomWriter::default().write(
-                        InternalErrorBuilder::new(
-                            UprobeStatsInternalErrorType::BpfProgramAttachFailed,
-                            task.id,
-                        )
-                        .with_bpf_program(probe.bpf_program)
-                        .build(),
-                    );
-                    ReportedToStatsd(e)
-                })?;
-
-            CodegenAtomWriter::default().write(CodegenAtom::UprobeStatsBpfAttached {
-                bpf_program: probe.bpf_program,
-                fully_qualified_class_name: probe
-                    .method_descriptor
-                    .fully_qualified_class_name
-                    .clone(),
-                method_name: probe.method_descriptor.method_name.clone(),
-                process_name: task.resolved_process.name.clone(),
-                task_id: task.id,
-            });
-            trace!(
-                "successfully attached bpf {} to {} at {}. fd: {}",
-                probe.bpf_program.path(),
-                &probe.offsets.container_path,
-                &probe.offsets.method_offset,
-                fd.as_raw_fd(),
-            );
-            Ok(fd)
-        })
-        .collect::<Result<Vec<OwnedFd>>>()?;
-
-    let duration = task.duration;
-    let errors = thread::scope(|s| {
-        let mut handles = vec![];
-        for map in &task.bpf_maps {
-            let task_ref = &task;
-            handles.push(s.spawn(move || {
-                trace!("Spawned thread for map_path: {}", map.path());
-                poll_registry(*map, task_ref, duration)
-                    .map_err(|e| anyhow!("poll_registry error: {}", e))
-            }));
-        }
-
-        handles
-            .into_iter()
-            .map(|handle| handle.join().map_err(|p| anyhow!("Thread panic: {p:?}")).and_then(|r| r))
-            .filter_map(|r| r.err())
-            .collect::<Vec<_>>()
-    });
-
-    if !errors.is_empty() {
-        let msg = errors.into_iter().map(|e| e.to_string()).collect::<Vec<String>>().join(",");
-        bail!("At least one thread returned error: {}", msg);
-    }
-
-    trace!("done with task for maps: {:?}", task.bpf_maps);
     Ok(())
 }
 
