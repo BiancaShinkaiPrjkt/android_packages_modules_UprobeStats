@@ -13,10 +13,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 use uprobestats_android::{
-    atom::CodegenAtomWriter,
     is_at_least_cinnamon_bun, is_user_build, task,
     uprobestats_service::{UprobeStatsService, UPROBESTATS_SERVICE_NAME},
 };
+use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_core::atom::{
     AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
     UprobeStatsInvocationType,

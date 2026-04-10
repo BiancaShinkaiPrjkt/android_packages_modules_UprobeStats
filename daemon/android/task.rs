@@ -1,9 +1,8 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
 use crate::{
-    atom::CodegenAtomWriter, bpf_handler::poll_registry,
-    bpf_map::binder_transaction::BinderInterfaceMapAccessor, is_user_build,
-    offsets::OffsetResolverImpl, process::ProcessResolverImpl,
+    bpf_handler::poll_registry, bpf_map::binder_transaction::BinderInterfaceMapAccessor,
+    is_user_build, offsets::OffsetResolverImpl, process::ProcessResolverImpl,
 };
 use anyhow::{anyhow, bail, Result};
 use binder::LazyServiceGuard;
@@ -14,6 +13,7 @@ use std::{
     sync::MutexGuard,
     thread,
 };
+use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
 use uprobestats_core::atom::{
     AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,

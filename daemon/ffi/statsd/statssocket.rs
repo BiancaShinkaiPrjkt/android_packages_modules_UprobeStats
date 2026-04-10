@@ -9,7 +9,6 @@ use statssocket_bindgen::{
 };
 use std::ptr::NonNull;
 use uprobestats_c_string::c_string;
-use uprobestats_core::atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value};
 
 pub use statssocket_bindgen::AnnotationIds_ASTATSLOG_ANNOTATION_ID_IS_UID;
 
@@ -103,58 +102,5 @@ impl Drop for AStatsEvent {
     fn drop(&mut self) {
         // SAFETY: `&mut self` is an exclusive reference to a non-null `AStatsEvent_raw`.
         unsafe { AStatsEvent_release(self.as_ptr()) };
-    }
-}
-
-/// Implementation of `AtomWriter` for `AStatsEvent`.
-#[derive(Default, Clone, Copy)]
-pub struct AStatsEventWriter {}
-impl AtomWriter<UnstructuredAtom> for AStatsEventWriter {
-    fn write(&mut self, atom: UnstructuredAtom) {
-        let atom_id = atom.atom_id;
-        let mut event = AStatsEvent::new(atom_id);
-        for Field { value, annotations } in atom.fields {
-            match value {
-                Value::Bool(value) => {
-                    event.write_bool(value);
-                }
-                Value::Int32(value) => {
-                    event.write_int32(value);
-                }
-                Value::Int64(value) => {
-                    event.write_int64(value);
-                }
-                Value::String(value) => {
-                    if let Err(e) = event.write_string(&value) {
-                        // AStatsEvent::write_string can fail. If it fails,
-                        // the whole event is questionable, so we log
-                        // the error and skip sending this atom.
-                        log::error!(
-                            "Failed to write string {value} to AStatsEvent for atom {atom_id}: {e}"
-                        );
-                        return;
-                    }
-                }
-                Value::Int32Vec(value) => {
-                    event.write_int32_slice(&value);
-                }
-                Value::Int64Vec(value) => {
-                    event.write_int64_slice(&value);
-                }
-            }
-            for annotation in annotations {
-                match annotation {
-                    FieldAnnotation::IsUid(value) => {
-                        event.add_bool_annotation(
-                            AnnotationIds_ASTATSLOG_ANNOTATION_ID_IS_UID,
-                            value,
-                        );
-                    }
-                }
-            }
-        }
-        if let Err(e) = event.write() {
-            log::error!("Failed to write AStatsEvent for atom {atom_id}: {e}");
-        }
     }
 }

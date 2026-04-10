@@ -1,12 +1,13 @@
 //! UprobeStatsService is a binder service that receives task configurations from the statsd
 //! process and starts tasks according to the configuration.
-use crate::{atom::CodegenAtomWriter, task, task::GlobalState};
+use crate::{task, task::GlobalState};
 use binder::{Interface, Status};
 use log::{error, trace};
 use std::{
     sync::{Arc, Mutex},
     thread,
 };
+use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_core::atom::{
     AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
     UprobeStatsInvocationType,

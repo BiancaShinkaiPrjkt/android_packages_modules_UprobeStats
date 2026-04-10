@@ -1,0 +1,15 @@
+rust_library {
+    name: "libuprobestats_android_statsd",
+    crate_name: "uprobestats_android_statsd",
+    defaults: [
+        "uprobestats_apex_defaults",
+        "uprobestats_core_rustlibs_defaults",
+        "uprobestats_features_defaults",
+    ],
+    srcs: ["atom.rs"],
+    rustlibs: [
+        "libstatslog_uprobestats_rs",
+        "libstatssocket_rs",
+        "libuprobestats_core",
+    ],
+}
