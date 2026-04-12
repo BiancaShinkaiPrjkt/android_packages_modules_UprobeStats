@@ -4,34 +4,46 @@ use crate::{
     bpf_handler::poll_registry, bpf_map::binder_transaction::BinderInterfaceMapAccessor,
     is_user_build, offsets::OffsetResolverImpl, process::ProcessResolverImpl,
 };
-use anyhow::{bail, Result};
+use anyhow::Result;
 use binder::LazyServiceGuard;
-use log::trace;
-use std::{collections::HashSet, ffi::c_ulong, os::fd::OwnedFd, sync::MutexGuard};
+use std::ffi::c_ulong;
+use std::os::fd::OwnedFd;
+use std::sync::MutexGuard;
 use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
-use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::config_resolver::{self, ConfigError, ResolvedTask};
-use uprobestats_core::task::TaskInterface;
+use uprobestats_core::task::{TaskInterface, TaskRegistry};
 
 /// The global state for the uprobestats daemon process.
 /// - Some(ActiveState): tracks metadata when there are tasks currently running.
 /// - None: means there are no tasks currently running, and the service may be stopped.
 pub type GlobalState = Option<ActiveState>;
+
 /// The active state for the uprobestats daemon process.
 ///
 /// This is only set when there are tasks currently running.
 pub struct ActiveState {
-    polled_bpf_maps: HashSet<BpfMap>,
+    /// The registry tracking actively polled BPF maps.
+    task_registry: TaskRegistry,
+    /// A guard that keeps the service alive while tasks are running.
     _lazy_service_guard: LazyServiceGuard,
+}
+
+impl Default for ActiveState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ActiveState {
     /// Creates a new instance of ActiveState.
     ///
     /// Should only be called when there are no existing tasks running (as in, `GlobalState` is `None`)
-    pub fn new(polled_bpf_maps: HashSet<BpfMap>) -> Self {
-        ActiveState { polled_bpf_maps, _lazy_service_guard: LazyServiceGuard::new() }
+    pub fn new() -> Self {
+        ActiveState {
+            task_registry: TaskRegistry::new(),
+            _lazy_service_guard: LazyServiceGuard::new(),
+        }
     }
 }
 
@@ -97,23 +109,7 @@ pub fn update_polled_bpf_maps(
     state: &mut MutexGuard<GlobalState>,
     task: &ResolvedTask,
 ) -> Result<()> {
-    let new_maps: HashSet<BpfMap> = task.bpf_maps.iter().cloned().collect();
-
-    let polled_bpf_maps = match &mut **state {
-        None => {
-            **state = Some(ActiveState::new(new_maps));
-            return Ok(());
-        }
-        Some(ref mut active_state) => &mut active_state.polled_bpf_maps,
-    };
-
-    let conflicts: Vec<_> = new_maps.intersection(polled_bpf_maps).collect();
-    if !conflicts.is_empty() {
-        bail!("BPF maps already in use: {:?}", conflicts);
-    }
-
-    polled_bpf_maps.extend(new_maps);
-    Ok(())
+    state.get_or_insert_with(ActiveState::new).task_registry.register_task(task)
 }
 
 /// Step 3: executes the blocking, long-running part of a task.
@@ -131,20 +127,13 @@ pub fn execute(task: &ResolvedTask) {
 /// - if no more maps are being polled, removes the active state entirely.
 ///
 pub fn cleanup_polled_bpf_maps(state: &mut MutexGuard<GlobalState>, task: &ResolvedTask) {
-    let polled_bpf_maps = match &mut **state {
-        None => {
-            panic!("cleanup_active_maps called with no active state. This should never happen.");
-        }
-        Some(ref mut active_state) => &mut active_state.polled_bpf_maps,
-    };
+    let active_state = state
+        .as_mut()
+        .expect("cleanup_active_maps called with no active state. This should never happen.");
 
-    for map in &task.bpf_maps {
-        polled_bpf_maps.remove(map);
-    }
+    active_state.task_registry.unregister_task(task);
 
-    trace!("remaining active maps: {:?}", polled_bpf_maps);
-
-    if polled_bpf_maps.is_empty() {
+    if active_state.task_registry.is_empty() {
         **state = None;
     }
 }

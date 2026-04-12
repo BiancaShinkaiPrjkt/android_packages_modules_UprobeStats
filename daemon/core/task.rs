@@ -6,6 +6,7 @@ use crate::error::ReportedToStatsd;
 use anyhow::{anyhow, bail, Result};
 use log::{debug, error, info, trace};
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::c_ulong;
 use std::{thread, time::Duration};
 
@@ -42,6 +43,43 @@ pub trait TaskInterface {
 
     /// Drains the map.
     fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()>;
+}
+
+/// Tracks actively polled BPF maps and detects conflicts between tasks.
+#[derive(Default)]
+pub struct TaskRegistry {
+    polled_bpf_maps: HashSet<BpfMap>,
+}
+
+impl TaskRegistry {
+    /// Creates a new, empty task registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Checks if a task's maps conflict with currently active tasks.
+    /// If no conflict, registers the maps.
+    pub fn register_task(&mut self, task: &ResolvedTask) -> Result<()> {
+        let new_maps: HashSet<BpfMap> = task.bpf_maps.iter().cloned().collect();
+        let conflicts: Vec<_> = new_maps.intersection(&self.polled_bpf_maps).collect();
+        if !conflicts.is_empty() {
+            bail!("BPF maps already in use: {:?}", conflicts);
+        }
+        self.polled_bpf_maps.extend(new_maps);
+        Ok(())
+    }
+
+    /// Unregisters a task's maps from the registry.
+    pub fn unregister_task(&mut self, task: &ResolvedTask) {
+        for map in &task.bpf_maps {
+            self.polled_bpf_maps.remove(map);
+        }
+    }
+
+    /// Returns true if no tasks are currently registered.
+    pub fn is_empty(&self) -> bool {
+        self.polled_bpf_maps.is_empty()
+    }
 }
 
 /// Executes the blocking, long-running part of a task.
@@ -386,5 +424,66 @@ mod tests {
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
+    }
+
+    #[test]
+    fn registry_detects_conflicts() {
+        let mut registry = TaskRegistry::new();
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        registry.register_task(&task).unwrap();
+        assert!(registry.register_task(&task).is_err());
+
+        registry.unregister_task(&task);
+        assert!(registry.register_task(&task).is_ok());
+    }
+
+    #[test]
+    fn registry_allows_non_conflicting_tasks() {
+        let mut registry = TaskRegistry::new();
+
+        let mut task_a = create_test_task();
+        task_a.id = 1;
+        task_a.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        let mut task_b = create_test_task();
+        task_b.id = 2;
+        task_b.bpf_maps.insert(BpfMap::BitmapAllocationOutput);
+
+        assert!(registry.register_task(&task_a).is_ok());
+        assert!(registry.register_task(&task_b).is_ok());
+        assert!(!registry.is_empty());
+    }
+
+    #[test]
+    fn registry_detects_partial_conflict() {
+        let mut registry = TaskRegistry::new();
+
+        let mut task_a = create_test_task();
+        task_a.id = 1;
+        task_a.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        let mut task_b = create_test_task();
+        task_b.id = 2;
+        task_b.bpf_maps.insert(BpfMap::BinderOutputBuf);
+        task_b.bpf_maps.insert(BpfMap::BitmapAllocationOutput);
+
+        assert!(registry.register_task(&task_a).is_ok());
+        assert!(registry.register_task(&task_b).is_err());
+    }
+
+    #[test]
+    fn registry_lifecycle_and_is_empty() {
+        let mut registry = TaskRegistry::new();
+        assert!(registry.is_empty());
+
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::BinderOutputBuf);
+        registry.register_task(&task).unwrap();
+        assert!(!registry.is_empty());
+
+        registry.unregister_task(&task);
+        assert!(registry.is_empty());
     }
 }
