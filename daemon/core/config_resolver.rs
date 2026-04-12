@@ -58,7 +58,8 @@ pub struct ResolvedProbe {
 /// Configuration for a specific binder interface.
 #[derive(Clone, Debug, Default)]
 pub struct InterfaceConfig {
-    methods: HashMap<c_ulong, MethodConfig>,
+    /// key = method ID a.k.a. binder transaction code
+    pub methods: HashMap<c_ulong, MethodConfig>,
 }
 
 impl InterfaceConfig {

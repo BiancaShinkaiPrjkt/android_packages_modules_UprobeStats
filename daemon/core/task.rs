@@ -1,10 +1,12 @@
 //! Task management core functionality
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::BpfMap;
-use crate::config_resolver::ResolvedTask;
+use crate::config_resolver::{InterfaceConfig, ResolvedTask};
 use crate::error::ReportedToStatsd;
 use anyhow::{anyhow, bail, Result};
 use log::{debug, error, info, trace};
+use std::collections::HashMap;
+use std::ffi::c_ulong;
 use std::{thread, time::Duration};
 
 /// Provide the OS-dependent details necessary for managing UprobeStats tasks.
@@ -12,9 +14,12 @@ pub trait TaskInterface {
     /// The type of file descriptor returned by `attach_uprobe`.
     type Fd;
 
+    /// The type of the binder filter map handle.
+    type BinderFilterMap;
+
     /// Attaches a uprobe to the given method in the specified process.
     fn attach_uprobe(
-        &self,
+        &mut self,
         container_path: String,
         method_offset: u32,
         pid: i32,
@@ -22,15 +27,146 @@ pub trait TaskInterface {
     ) -> Result<Self::Fd>;
 
     /// Discards stale values from the specified BPF ring buffer.
-    fn discard_ring_buffer(&self, map_path: &str) -> Result<bool>;
+    fn discard_ring_buffer(&mut self, map_path: &str) -> Result<bool>;
+
+    /// Creates an empty binder filter map.
+    fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap>;
+
+    /// Adds a filter entry to the map.
+    fn add_binder_filter(
+        &mut self,
+        map: &Self::BinderFilterMap,
+        interface: &str,
+        method_ids: &[c_ulong],
+    ) -> Result<()>;
+
+    /// Drains the map.
+    fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()>;
 }
 
-/// Executes the blocking, long-running part of a task:
+/// Executes the blocking, long-running part of a task.
+pub fn execute<T, W>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+    writer: &mut W,
+    poll_fn: impl Fn(BpfMap, &ResolvedTask, Duration) -> Result<()> + Sync,
+) where
+    T: TaskInterface,
+    W: AtomWriter<CodegenAtom>,
+{
+    match setup_binder_filters(task, task_interface) {
+        Ok(map) => {
+            if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
+                if !e.is::<ReportedToStatsd>() && !e.is::<crate::error::UprobeStatsError>() {
+                    writer.write(
+                        InternalErrorBuilder::new(
+                            UprobeStatsInternalErrorType::TaskExecutionFailed,
+                            task.id,
+                        )
+                        .build(),
+                    );
+                }
+                error!("task execution failed: {e:?}");
+            }
+            cleanup_binder_transaction_filters(task_interface, map, task.id, writer);
+        }
+        Err(e) => {
+            writer.write(
+                InternalErrorBuilder::new(
+                    UprobeStatsInternalErrorType::BinderFilterSetupFailed,
+                    task.id,
+                )
+                .build(),
+            );
+            error!(
+                "Failed to setup binder transaction filters. Abandoning execution of task: {e:?}"
+            );
+        }
+    }
+}
+
+/// Step 3a: sets up the BPF map for binder transaction filters.
+///
+/// This function iterates through the resolved probes and, if any of them are for binder
+/// transactions, it creates and populates the necessary BPF map.
+///
+/// Once this step complete, Step 3c (draining the filters) *must* also complete.
+fn setup_binder_filters<T: TaskInterface>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+) -> Result<Option<T::BinderFilterMap>> {
+    let mut maybe_map = None;
+    for probe in &task.resolved_probes {
+        if !probe.binder_transaction_filters.is_empty() {
+            let map = if let Some(ref m) = maybe_map {
+                m
+            } else {
+                maybe_map = Some(task_interface.create_binder_filter_map()?);
+                maybe_map.as_ref().unwrap()
+            };
+
+            write_binder_transaction_filter_to_bpf_map(
+                &probe.binder_transaction_filters,
+                task_interface,
+                map,
+            )
+            .map_err(|e| {
+                match task_interface.drain_binder_filter_map(map) {
+                    Ok(()) => anyhow!("Failed to write binder transaction filter to bpf map: {}", e),
+                    Err(drain_err) => anyhow!("Failed to write *and* drain binder interface bpf map. write error: {}, drain error: {}", e, drain_err),
+                }
+            })?;
+        }
+    }
+    Ok(maybe_map)
+}
+
+fn write_binder_transaction_filter_to_bpf_map<T: TaskInterface>(
+    binder_transaction_filters: &HashMap<String, InterfaceConfig>,
+    task_interface: &mut T,
+    map: &T::BinderFilterMap,
+) -> Result<()> {
+    for (interface_name, interface_config) in binder_transaction_filters {
+        let method_ids = interface_config.methods.keys().cloned().collect::<Vec<_>>();
+        task_interface.add_binder_filter(map, interface_name, &method_ids)?;
+        trace!("wrote {interface_name}:{:?} to binder interface bpf map", method_ids);
+    }
+    Ok(())
+}
+
+/// Step 3c: drains the binder transaction filters map.
+///
+/// This function iterates through the resolved probes and, if any of them are for binder
+/// transactions, it drains the necessary BPF map.
+///
+/// This step must not fail, as the following cleanup steps are always required.
+fn cleanup_binder_transaction_filters<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
+    task_interface: &mut T,
+    binder_filter_map: Option<T::BinderFilterMap>,
+    task_id: i64,
+    writer: &mut W,
+) {
+    let Some(map) = binder_filter_map else {
+        return;
+    };
+    if let Err(e) = task_interface.drain_binder_filter_map(&map) {
+        writer.write(
+            InternalErrorBuilder::new(
+                UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
+                task_id,
+            )
+            .build(),
+        );
+        error!("Failed to drain binder interface bpf map: {e:?}");
+    }
+}
+
+/// Step 3b: executes the blocking, long-running part of a task:
 /// - attaches the BPF probes
 /// - polls the BPF maps for the specified duration
 pub fn attach_probes_and_poll_maps<T, W>(
     task: &ResolvedTask,
-    task_interface: &T,
+    task_interface: &mut T,
     writer: &mut W,
     poll_fn: impl Fn(BpfMap, &ResolvedTask, Duration) -> Result<()> + Sync,
 ) -> Result<()>
@@ -147,9 +283,10 @@ mod tests {
 
     impl TaskInterface for TestTaskInterface {
         type Fd = i32;
+        type BinderFilterMap = ();
 
         fn attach_uprobe(
-            &self,
+            &mut self,
             _container_path: String,
             _method_offset: u32,
             _pid: i32,
@@ -162,8 +299,25 @@ mod tests {
             }
         }
 
-        fn discard_ring_buffer(&self, _map_path: &str) -> Result<bool> {
+        fn discard_ring_buffer(&mut self, _map_path: &str) -> Result<bool> {
             Ok(true)
+        }
+
+        fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap> {
+            Ok(())
+        }
+
+        fn add_binder_filter(
+            &mut self,
+            _map: &Self::BinderFilterMap,
+            _interface: &str,
+            _method_ids: &[c_ulong],
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        fn drain_binder_filter_map(&mut self, _map: &Self::BinderFilterMap) -> Result<()> {
+            Ok(())
         }
     }
 
@@ -198,12 +352,12 @@ mod tests {
     #[test]
     fn successful_attachment_telemetry() {
         let task = create_test_task();
-        let task_interface = TestTaskInterface { should_fail: false };
+        let mut task_interface = TestTaskInterface { should_fail: false };
         let mut writer = TestAtomWriter::default();
 
-        attach_probes_and_poll_maps(&task, &task_interface, &mut writer, mock_poll).unwrap();
+        attach_probes_and_poll_maps(&task, &mut task_interface, &mut writer, mock_poll).unwrap();
 
-        let written = writer.written;
+        let written = &writer.written;
         assert_eq!(written.len(), 1);
         match &written[0] {
             CodegenAtom::UprobeStatsBpfAttached { task_id, .. } => {
@@ -216,13 +370,14 @@ mod tests {
     #[test]
     fn failed_attachment_telemetry() {
         let task = create_test_task();
-        let task_interface = TestTaskInterface { should_fail: true };
+        let mut task_interface = TestTaskInterface { should_fail: true };
         let mut writer = TestAtomWriter::default();
 
-        let result = attach_probes_and_poll_maps(&task, &task_interface, &mut writer, mock_poll);
+        let result =
+            attach_probes_and_poll_maps(&task, &mut task_interface, &mut writer, mock_poll);
         assert!(result.is_err());
 
-        let written = writer.written;
+        let written = &writer.written;
         assert_eq!(written.len(), 1);
         match &written[0] {
             CodegenAtom::UprobeStatsInternalError { error_type, task_id, .. } => {
