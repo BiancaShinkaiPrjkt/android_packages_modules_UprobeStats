@@ -2,12 +2,13 @@
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::BpfMap;
 use crate::config_resolver::{InterfaceConfig, ResolvedTask};
-use crate::error::ReportedToStatsd;
+use crate::error::{ReportedToStatsd, UprobeStatsError};
 use anyhow::{anyhow, bail, Result};
 use log::{debug, error, info, trace};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ffi::c_ulong;
+use std::sync::{Arc, Mutex};
 use std::{thread, time::Duration};
 
 /// Provide the OS-dependent details necessary for managing UprobeStats tasks.
@@ -17,6 +18,10 @@ pub trait TaskInterface {
 
     /// The type of the binder filter map handle.
     type BinderFilterMap;
+
+    /// Some reference-counted type that tells the OS when the entire daemon can be torn down.
+    /// Used to keep the daemon alive while there are tasks running.
+    type LifecycleGuard;
 
     /// Attaches a uprobe to the given method in the specified process.
     fn attach_uprobe(
@@ -43,6 +48,9 @@ pub trait TaskInterface {
 
     /// Drains the map.
     fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()>;
+
+    /// Acquires a guard that keeps the service alive while tasks are running.
+    fn acquire_lifecycle_guard(&self) -> Self::LifecycleGuard;
 }
 
 /// Tracks actively polled BPF maps and detects conflicts between tasks.
@@ -82,6 +90,57 @@ impl TaskRegistry {
     }
 }
 
+/// Manages the execution of tasks, ensuring no conflicts and handling lifecycle guards.
+pub struct TaskManager {
+    registry: Mutex<TaskRegistry>,
+}
+
+impl Default for TaskManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TaskManager {
+    /// Creates a new TaskManager.
+    pub fn new() -> Self {
+        Self { registry: Mutex::new(TaskRegistry::new()) }
+    }
+
+    /// Runs a task, checking for conflicts and acquiring lifecycle guard.
+    pub fn run_task<T, W>(
+        self: &Arc<Self>,
+        task: ResolvedTask,
+        task_interface: &mut T,
+        writer: &mut W,
+        poll_fn: impl Fn(BpfMap, &ResolvedTask, Duration) -> Result<()> + Sync,
+    ) -> Result<()>
+    where
+        T: TaskInterface,
+        W: AtomWriter<CodegenAtom> + Send + 'static,
+    {
+        // Lock the registry to check for map conflicts and register this task.
+        // The temporary lock guard is dropped at the semicolon, ensuring we don't hold it during execution.
+        if let Err(e) = self.registry.lock().unwrap().register_task(&task) {
+            writer.write(
+                InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskConflict, task.id)
+                    .build(),
+            );
+            return Err(e);
+        }
+
+        // Acquire the lifecycle guard to increment its ref count, and decrement when
+        // execution and cleanup are finished.
+        let _lifecycle_guard = task_interface.acquire_lifecycle_guard();
+
+        execute(&task, task_interface, writer, poll_fn);
+
+        self.registry.lock().unwrap().unregister_task(&task);
+
+        Ok(())
+    }
+}
+
 /// Executes the blocking, long-running part of a task.
 pub fn execute<T, W>(
     task: &ResolvedTask,
@@ -95,7 +154,7 @@ pub fn execute<T, W>(
     match setup_binder_filters(task, task_interface) {
         Ok(map) => {
             if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
-                if !e.is::<ReportedToStatsd>() && !e.is::<crate::error::UprobeStatsError>() {
+                if !e.is::<ReportedToStatsd>() && !e.is::<UprobeStatsError>() {
                     writer.write(
                         InternalErrorBuilder::new(
                             UprobeStatsInternalErrorType::TaskExecutionFailed,
@@ -313,15 +372,37 @@ mod tests {
         ExecutableMethodFileOffsets, MethodDescriptor, ResolvedProbe, ResolvedProcess, ResolvedTask,
     };
     use std::collections::{HashMap, HashSet};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc, Mutex,
+    };
     use std::time::Duration;
 
+    struct TestGuard {
+        count: Arc<AtomicUsize>,
+    }
+    impl TestGuard {
+        fn new(count: Arc<AtomicUsize>) -> Self {
+            count.fetch_add(1, Ordering::SeqCst);
+            Self { count }
+        }
+    }
+    impl Drop for TestGuard {
+        fn drop(&mut self) {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Default)]
     struct TestTaskInterface {
         should_fail: bool,
+        guard_count: Arc<AtomicUsize>,
     }
 
     impl TaskInterface for TestTaskInterface {
         type Fd = i32;
         type BinderFilterMap = ();
+        type LifecycleGuard = TestGuard;
 
         fn attach_uprobe(
             &mut self,
@@ -357,6 +438,10 @@ mod tests {
         fn drain_binder_filter_map(&mut self, _map: &Self::BinderFilterMap) -> Result<()> {
             Ok(())
         }
+
+        fn acquire_lifecycle_guard(&self) -> Self::LifecycleGuard {
+            TestGuard::new(self.guard_count.clone())
+        }
     }
 
     fn create_test_task() -> ResolvedTask {
@@ -379,18 +464,14 @@ mod tests {
         }
     }
 
-    fn mock_poll(
-        _map: crate::bpf_types::BpfMap,
-        _task: &ResolvedTask,
-        _duration: Duration,
-    ) -> Result<()> {
+    fn mock_poll(_map: BpfMap, _task: &ResolvedTask, _duration: Duration) -> Result<()> {
         Ok(())
     }
 
     #[test]
     fn successful_attachment_telemetry() {
         let task = create_test_task();
-        let mut task_interface = TestTaskInterface { should_fail: false };
+        let mut task_interface = TestTaskInterface::default();
         let mut writer = TestAtomWriter::default();
 
         attach_probes_and_poll_maps(&task, &mut task_interface, &mut writer, mock_poll).unwrap();
@@ -408,7 +489,8 @@ mod tests {
     #[test]
     fn failed_attachment_telemetry() {
         let task = create_test_task();
-        let mut task_interface = TestTaskInterface { should_fail: true };
+        let mut task_interface =
+            TestTaskInterface { should_fail: true, ..TestTaskInterface::default() };
         let mut writer = TestAtomWriter::default();
 
         let result =
@@ -485,5 +567,101 @@ mod tests {
 
         registry.unregister_task(&task);
         assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn manager_detects_conflicts() {
+        let manager = Arc::new(TaskManager::new());
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        let count = Arc::new(AtomicUsize::new(0));
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        let poll_fn =
+            move |_map: BpfMap, _task: &ResolvedTask, _duration: Duration| -> Result<()> {
+                let _ = started_tx.send(());
+                rx.lock().unwrap().recv().unwrap();
+                Ok(())
+            };
+
+        let manager_clone = manager.clone();
+        let task_clone = task.clone();
+        let count_clone = count.clone();
+        let handle = thread::spawn(move || {
+            let mut task_interface =
+                TestTaskInterface { guard_count: count_clone.clone(), ..Default::default() };
+            let mut writer = TestAtomWriter::default();
+            manager_clone.run_task(task_clone, &mut task_interface, &mut writer, poll_fn).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+        // Assert that the first task acquired the guard
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        let mut task_interface2 =
+            TestTaskInterface { guard_count: count.clone(), ..Default::default() };
+        let mut writer2 = TestAtomWriter::default();
+        let result = manager.run_task(task.clone(), &mut task_interface2, &mut writer2, mock_poll);
+
+        assert!(result.is_err());
+        // Assert that the second task did NOT acquire a guard
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        // Assert that TaskConflict atom was reported
+        let written = &writer2.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, task_id, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskConflict);
+                assert_eq!(task_id, &123); // 123 is the default ID in create_test_task()
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+
+        tx.send(()).unwrap();
+        handle.join().unwrap();
+
+        // Assert that the guard was released
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn manager_lifecycle_guard() {
+        let manager = std::sync::Arc::new(TaskManager::new());
+        let mut task = create_test_task();
+        task.bpf_maps.insert(crate::bpf_types::BpfMap::BinderOutputBuf);
+
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut task_interface =
+            TestTaskInterface { guard_count: count.clone(), ..Default::default() };
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        let poll_fn =
+            move |_map: BpfMap, _task: &ResolvedTask, _duration: Duration| -> Result<()> {
+                let _ = started_tx.send(());
+                rx.lock().unwrap().recv().unwrap();
+                Ok(())
+            };
+
+        let manager_clone = manager.clone();
+        let task_clone = task.clone();
+        let handle = thread::spawn(move || {
+            let mut writer = TestAtomWriter::default();
+            manager_clone.run_task(task_clone, &mut task_interface, &mut writer, poll_fn).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        tx.send(()).unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 }
