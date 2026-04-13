@@ -369,7 +369,8 @@ mod tests {
     use crate::atom::test::TestAtomWriter;
     use crate::bpf_types::BpfProgram;
     use crate::config_resolver::{
-        ExecutableMethodFileOffsets, MethodDescriptor, ResolvedProbe, ResolvedProcess, ResolvedTask,
+        ExecutableMethodFileOffsets, InterfaceConfig, MethodConfig, MethodDescriptor,
+        ResolvedProbe, ResolvedProcess, ResolvedTask,
     };
     use std::collections::{HashMap, HashSet};
     use std::sync::{
@@ -395,7 +396,11 @@ mod tests {
 
     #[derive(Default)]
     struct TestTaskInterface {
-        should_fail: bool,
+        should_fail_attach: bool,
+        should_fail_add_binder_filter: bool,
+        should_fail_drain_binder_filter_map: bool,
+        should_fail_discard_ring_buffer: bool,
+        mock_map_content: HashMap<String, Vec<c_ulong>>,
         guard_count: Arc<AtomicUsize>,
     }
 
@@ -411,7 +416,7 @@ mod tests {
             _pid: i32,
             _bpf_prog_path: String,
         ) -> Result<Self::Fd> {
-            if self.should_fail {
+            if self.should_fail_attach {
                 Err(anyhow!("attach error"))
             } else {
                 Ok(42)
@@ -419,6 +424,9 @@ mod tests {
         }
 
         fn discard_ring_buffer(&mut self, _map_path: &str) -> Result<bool> {
+            if self.should_fail_discard_ring_buffer {
+                return Err(anyhow!("discard error"));
+            }
             Ok(true)
         }
 
@@ -429,13 +437,21 @@ mod tests {
         fn add_binder_filter(
             &mut self,
             _map: &Self::BinderFilterMap,
-            _interface: &str,
-            _method_ids: &[c_ulong],
+            interface: &str,
+            method_ids: &[c_ulong],
         ) -> Result<()> {
+            if self.should_fail_add_binder_filter {
+                return Err(anyhow!("add_binder_filter error"));
+            }
+            self.mock_map_content.insert(interface.to_string(), method_ids.to_vec());
             Ok(())
         }
 
         fn drain_binder_filter_map(&mut self, _map: &Self::BinderFilterMap) -> Result<()> {
+            if self.should_fail_drain_binder_filter_map {
+                return Err(anyhow!("drain_binder_filter_map error"));
+            }
+            self.mock_map_content.clear();
             Ok(())
         }
 
@@ -490,7 +506,7 @@ mod tests {
     fn failed_attachment_telemetry() {
         let task = create_test_task();
         let mut task_interface =
-            TestTaskInterface { should_fail: true, ..TestTaskInterface::default() };
+            TestTaskInterface { should_fail_attach: true, ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         let result =
@@ -505,6 +521,60 @@ mod tests {
                 assert_eq!(task_id, &123);
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn binder_filter_setup_failure_cleans_up() {
+        let mut task = create_test_task();
+        let mut interface_config = InterfaceConfig::default();
+        let method_config = MethodConfig { event_service_config: None, atom_config: None };
+        interface_config.insert_method(1, method_config).unwrap();
+        task.resolved_probes[0]
+            .binder_transaction_filters
+            .insert("foo".to_string(), interface_config);
+
+        let mut task_interface =
+            TestTaskInterface { should_fail_add_binder_filter: true, ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        assert!(task_interface.mock_map_content.is_empty());
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn binder_filter_cleanup_failure_reports_error() {
+        let mut task = create_test_task();
+        let mut interface_config = InterfaceConfig::default();
+        let method_config = MethodConfig { event_service_config: None, atom_config: None };
+        interface_config.insert_method(1, method_config).unwrap();
+        task.resolved_probes[0]
+            .binder_transaction_filters
+            .insert("foo".to_string(), interface_config);
+
+        let mut task_interface =
+            TestTaskInterface { should_fail_drain_binder_filter_map: true, ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 2);
+        match &written[1] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterCleanupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[1]),
         }
     }
 
@@ -567,6 +637,80 @@ mod tests {
 
         registry.unregister_task(&task);
         assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn discard_ring_buffer_failure_reports_error() {
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        let mut task_interface =
+            TestTaskInterface { should_fail_discard_ring_buffer: true, ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn multiple_probes_success() {
+        let mut task = create_test_task();
+        // Add a second probe
+        let mut probe2 = task.resolved_probes[0].clone();
+        probe2.bpf_program = BpfProgram::BitmapAllocationBitmapCreationForSnapshot;
+        task.resolved_probes.push(probe2);
+
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        // We expect 2 UprobeStatsBpfAttached atoms!
+        assert_eq!(written.len(), 2);
+        match (&written[0], &written[1]) {
+            (
+                CodegenAtom::UprobeStatsBpfAttached { bpf_program: p1, .. },
+                CodegenAtom::UprobeStatsBpfAttached { bpf_program: p2, .. },
+            ) => {
+                assert_eq!(*p1, BpfProgram::BinderExecTransactInternal);
+                assert_eq!(*p2, BpfProgram::BitmapAllocationBitmapCreationForSnapshot);
+            }
+            _ => panic!("Expected two UprobeStatsBpfAttached atoms, got {:?}", written),
+        }
+    }
+
+    #[test]
+    fn poll_failure_reports_error() {
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::BinderOutputBuf);
+
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        // Pass a polling function that fails!
+        let failing_poll =
+            |_map, _task: &ResolvedTask, _duration| -> Result<()> { Err(anyhow!("poll failure")) };
+
+        execute(&task, &mut task_interface, &mut writer, failing_poll);
+
+        let written = &writer.written;
+        // We expect 2 atoms: 1 for success (attached) and 1 for task failure!
+        assert_eq!(written.len(), 2);
+        match &written[1] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[1]),
+        }
     }
 
     #[test]
