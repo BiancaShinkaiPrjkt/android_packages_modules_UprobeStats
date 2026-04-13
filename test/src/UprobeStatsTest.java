@@ -544,6 +544,54 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 new ExpectedValues(-123, false, -456L));
     }
 
+    @Test
+    public void accessibilityRuntimePermission() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        final String testAppPackage = "com.android.uprobestats.accessibility";
+        final String triggerAction = testAppPackage + ".TRIGGER_ACTION";
+
+        // Enable accessibility service for the test app
+        getDevice().executeShellCommand("settings put secure enabled_accessibility_services "
+                + testAppPackage + "/.AccessibilityTestService");
+        getDevice().executeShellCommand("settings put secure accessibility_enabled 1");
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                "runtime_permission.textproto",
+                UprobestatsExtensionAtoms.ACCESSIBILITY_RUNTIME_PERMISSION_GRANT_REPORTED_FIELD_NUMBER);
+
+        // Wait for BPF to attach
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_GRANT_RUNTIME_PERMISSION,
+                30,
+                TimeUnit.SECONDS);
+
+        // Trigger accessibility event (gesture/transaction)
+        getDevice().executeShellCommand("am broadcast -a " + triggerAction);
+
+        // Wait a bit for the event to be processed
+        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_SHORT);
+
+        // Grant runtime permission (must be last step)
+        getDevice().executeShellCommand("pm grant " + testAppPackage + " android.permission.CAMERA");
+
+        // Assert metrics reported
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_GRANT_RUNTIME_PERMISSION,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_ACCESSIBILITY_OUTPUT_BUF);
+
+        // See if the atom made it
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.accessibilityRuntimePermissionGrantReported,
+                reported ->
+                        reported.getPermissionName().equals("android.permission.CAMERA")
+                                && reported.getPrecedingAccessibilityServiceConnectionCodeCount() > 0,
+                30,
+                TimeUnit.SECONDS);
+    }
+
     private void genericInstrumentationTest(
             String config,
             String action,
