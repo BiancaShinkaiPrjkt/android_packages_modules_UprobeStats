@@ -2,7 +2,7 @@
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use log::error;
 use std::{
     collections::HashMap,
@@ -11,7 +11,6 @@ use std::{
 };
 use uprobestats_android_statsd::{AStatsEventWriter, CodegenAtomWriter};
 use uprobestats_bpf::BpfRingBuffer;
-use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 use uprobestats_core::bpf_handler::bitmap_allocation::{
     BitmapAllocationHandlerV0, BitmapAllocationHandlerV1,
 };
@@ -22,9 +21,8 @@ use uprobestats_core::bpf_handler::process_management::{
     SetUidTempAllowlistStateRecordHandler, UpdateDeviceIdleTempAllowlistRecordHandler,
 };
 use uprobestats_core::bpf_types::BpfMap;
-use uprobestats_core::error::ReportedToStatsd;
+use uprobestats_core::error::{UprobeStatsError, UprobeStatsErrorKind};
 use uprobestats_core::{
-    atom::UprobeStatsInternalErrorType,
     bpf_handler::{
         accessibility::AccessibilityHandler,
         binder_transaction::BinderTransactionHandler,
@@ -45,20 +43,17 @@ pub fn poll_registry(map: BpfMap, task: &ResolvedTask, duration: Duration) -> Re
 
 fn poll_loop_generic<H: Handler + Default>(task: &ResolvedTask, duration: Duration) -> Result<()> {
     let handler = H::default();
-    let mut writer = CodegenAtomWriter::default();
+    let writer = CodegenAtomWriter::default();
     let map_path = H::MAP.path();
     // SAFETY: the `Handler` implementation encodes how the expected type is mapped to the
     // ring buffer's path.
     let ring_buffer = unsafe { BpfRingBuffer::<H::T>::new(map_path) }.map_err(|e| {
         error!("Failed to create BPF ring buffer for map_path {}: {:?}", map_path, e);
-        writer.write(CodegenAtom::UprobeStatsInternalError {
-            error_type: UprobeStatsInternalErrorType::BpfRingBufferCreateFailed,
-            task_id: task.id,
+        anyhow!(UprobeStatsError {
             bpf_program: H::PROG,
             bpf_map: Some(H::MAP),
-            failure_point: 0,
-        });
-        ReportedToStatsd(e)
+            kind: UprobeStatsErrorKind::BpfRingBufferCreateFailed(e),
+        })
     })?;
 
     let keep_running = Arc::new(AtomicBool::new(true));

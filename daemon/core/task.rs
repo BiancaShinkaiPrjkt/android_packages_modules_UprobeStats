@@ -2,7 +2,7 @@
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::BpfMap;
 use crate::config_resolver::{InterfaceConfig, ResolvedTask};
-use crate::error::{ReportedToStatsd, UprobeStatsError};
+use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
 use anyhow::{anyhow, bail, Result};
 use log::{debug, error, info, trace};
 use std::collections::HashMap;
@@ -154,15 +154,41 @@ pub fn execute<T, W>(
     match setup_binder_filters(task, task_interface) {
         Ok(map) => {
             if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
-                if !e.is::<ReportedToStatsd>() && !e.is::<UprobeStatsError>() {
-                    writer.write(
-                        InternalErrorBuilder::new(
-                            UprobeStatsInternalErrorType::TaskExecutionFailed,
-                            task.id,
-                        )
-                        .build(),
-                    );
-                }
+                let (error_type, failure_point, bpf_program, bpf_map) =
+                    match e.downcast_ref::<UprobeStatsError>() {
+                        Some(u_err) => {
+                            let (err_type, point) = match &u_err.kind {
+                                UprobeStatsErrorKind::BpfProgramError(p) => {
+                                    (UprobeStatsInternalErrorType::BpfProgramError, *p)
+                                }
+                                UprobeStatsErrorKind::BpfDataInvalid(p) => {
+                                    (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *p)
+                                }
+                                UprobeStatsErrorKind::BpfRingBufferPollFailed(_) => {
+                                    (UprobeStatsInternalErrorType::BpfRingBufferPollFailed, 0)
+                                }
+                                UprobeStatsErrorKind::BpfProgramAttachFailed(_) => {
+                                    (UprobeStatsInternalErrorType::BpfProgramAttachFailed, 0)
+                                }
+                                UprobeStatsErrorKind::BpfRingBufferCreateFailed(_) => {
+                                    (UprobeStatsInternalErrorType::BpfRingBufferCreateFailed, 0)
+                                }
+                                UprobeStatsErrorKind::GenericError(_) => {
+                                    (UprobeStatsInternalErrorType::TaskExecutionFailed, 0)
+                                }
+                            };
+                            (err_type, point, u_err.bpf_program, u_err.bpf_map)
+                        }
+                        None => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0, None, None),
+                    };
+
+                writer.write(CodegenAtom::UprobeStatsInternalError {
+                    error_type,
+                    task_id: task.id,
+                    bpf_program,
+                    bpf_map,
+                    failure_point,
+                });
                 error!("task execution failed: {e:?}");
             }
             cleanup_binder_transaction_filters(task_interface, map, task.id, writer);
@@ -303,15 +329,11 @@ where
                         probe.bpf_program.path(),
                         e
                     );
-                    writer.write(
-                        InternalErrorBuilder::new(
-                            UprobeStatsInternalErrorType::BpfProgramAttachFailed,
-                            task.id,
-                        )
-                        .with_bpf_program(probe.bpf_program)
-                        .build(),
-                    );
-                    ReportedToStatsd(e)
+                    anyhow!(UprobeStatsError {
+                        bpf_program: Some(probe.bpf_program),
+                        bpf_map: None,
+                        kind: UprobeStatsErrorKind::BpfProgramAttachFailed(e),
+                    })
                 })?;
 
             writer.write(CodegenAtom::UprobeStatsBpfAttached {
@@ -342,8 +364,7 @@ where
             let poll_fn_ref = &poll_fn;
             handles.push(s.spawn(move || {
                 trace!("Spawned thread for map_path: {}", map.path());
-                poll_fn_ref(*map, task_ref, duration)
-                    .map_err(|e| anyhow!("poll_registry error: {}", e))
+                poll_fn_ref(*map, task_ref, duration).map_err(|e| e.context("poll_registry error"))
             }));
         }
 
@@ -354,9 +375,8 @@ where
             .collect::<Vec<_>>()
     });
 
-    if !errors.is_empty() {
-        let msg = errors.into_iter().map(|e| e.to_string()).collect::<Vec<String>>().join(",");
-        bail!("At least one thread returned error: {}", msg);
+    if let Some(err) = errors.into_iter().next() {
+        return Err(err);
     }
 
     trace!("done with task for maps: {:?}", task.bpf_maps);
@@ -375,7 +395,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, Mutex,
+        mpsc, Arc, Mutex,
     };
     use std::time::Duration;
 
@@ -505,13 +525,13 @@ mod tests {
     #[test]
     fn failed_attachment_telemetry() {
         let task = create_test_task();
+        let manager = Arc::new(TaskManager::default());
         let mut task_interface =
             TestTaskInterface { should_fail_attach: true, ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
-        let result =
-            attach_probes_and_poll_maps(&task, &mut task_interface, &mut writer, mock_poll);
-        assert!(result.is_err());
+        let result = manager.run_task(task, &mut task_interface, &mut writer, mock_poll);
+        assert!(result.is_ok());
 
         let written = &writer.written;
         assert_eq!(written.len(), 1);
@@ -807,5 +827,48 @@ mod tests {
         handle.join().unwrap();
 
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn execute_reports_bpf_program_error() {
+        use crate::bpf_types::{BpfMap, BpfProgram};
+
+        let manager = std::sync::Arc::new(TaskManager::new());
+        let mut task = create_test_task();
+        task.bpf_maps.insert(BpfMap::ArtTestOutputBufJit);
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        let poll_fn =
+            move |_map: BpfMap, _task: &ResolvedTask, _duration: Duration| -> Result<()> {
+                Err(anyhow!(UprobeStatsError {
+                    bpf_program: Some(BpfProgram::ArtTestStartActivityAsUser),
+                    bpf_map: Some(BpfMap::ArtTestOutputBufJit),
+                    kind: UprobeStatsErrorKind::BpfProgramError(42),
+                }))
+            };
+
+        let result = manager.run_task(task, &mut task_interface, &mut writer, poll_fn);
+
+        assert!(result.is_ok());
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 2);
+        match &written[1] {
+            CodegenAtom::UprobeStatsInternalError {
+                error_type,
+                task_id,
+                bpf_program,
+                bpf_map,
+                failure_point,
+            } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BpfProgramError);
+                assert_eq!(task_id, &123);
+                assert_eq!(bpf_program, &Some(BpfProgram::ArtTestStartActivityAsUser));
+                assert_eq!(bpf_map, &Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(failure_point, &42);
+            }
+            _ => panic!("Expected UprobeStatsInternalError"),
+        }
     }
 }
