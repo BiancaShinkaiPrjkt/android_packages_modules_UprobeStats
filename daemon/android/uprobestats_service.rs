@@ -1,17 +1,13 @@
 //! UprobeStatsService is a binder service that receives task configurations from the statsd
 //! process and starts tasks according to the configuration.
-use crate::{task, task::GlobalState};
+use crate::task;
 use binder::{Interface, Status};
 use log::{error, trace};
-use std::{
-    sync::{Arc, Mutex},
-    thread,
-};
+use std::sync::Arc;
+use std::thread;
 use uprobestats_android_statsd::CodegenAtomWriter;
-use uprobestats_core::atom::{
-    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
-    UprobeStatsInvocationType,
-};
+use uprobestats_core::atom::{AtomWriter, CodegenAtom, UprobeStatsInvocationType};
+use uprobestats_core::task::TaskManager;
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::IUprobeStatsService;
 
 /// The name of the UprobeStatsService.
@@ -20,13 +16,13 @@ pub const UPROBESTATS_SERVICE_NAME: &str = "uprobestats_service";
 /// UprobeStatsService is a binder service that receives task configurations from the statsd
 /// process and starts tasks according to the configuration.
 pub struct UprobeStatsService {
-    state: Arc<Mutex<GlobalState>>,
+    state: Arc<TaskManager>,
 }
 
 impl UprobeStatsService {
     /// Constructor
-    pub fn new(state: Arc<Mutex<GlobalState>>) -> Self {
-        Self { state: state.clone() }
+    pub fn new(state: Arc<TaskManager>) -> Self {
+        Self { state }
     }
 }
 
@@ -45,39 +41,14 @@ impl IUprobeStatsService for UprobeStatsService {
             let task = match task::resolve_config(&config) {
                 Ok(task) => task,
                 Err(e) => {
-                    CodegenAtomWriter::default().write(
-                        InternalErrorBuilder::new(
-                            UprobeStatsInternalErrorType::ConfigParseFailed,
-                            // `None` means the error was not for a specific task. Write -1 to signify that.
-                            e.task_id().unwrap_or(-1),
-                        )
-                        .build(),
-                    );
                     error!("{e}");
                     return;
                 }
             };
 
-            // Create a scope so that the lock is released before executing the task.
-            {
-                let mut state = state.lock().unwrap();
-                if let Err(e) = task::update_polled_bpf_maps(&mut state, &task) {
-                    CodegenAtomWriter::default().write(
-                        InternalErrorBuilder::new(
-                            UprobeStatsInternalErrorType::TaskConflict,
-                            task.id,
-                        )
-                        .build(),
-                    );
-                    error!("{e}");
-                    return;
-                }
+            if let Err(e) = task::run(&state, task) {
+                error!("{e}");
             }
-
-            task::execute(&task);
-
-            let mut state = state.lock().unwrap();
-            task::cleanup_polled_bpf_maps(&mut state, &task);
         });
 
         Ok(())

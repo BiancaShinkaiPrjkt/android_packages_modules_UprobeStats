@@ -4,23 +4,21 @@ use atrace::{atrace_begin, atrace_end, AtraceTag};
 use binder::{register_lazy_service, BinderFeatures, ProcessState};
 use log::{error, trace, LevelFilter};
 use rustutils::android::system_properties;
+use std::sync::Arc;
 use std::{
     cmp::{max, min},
     fs::File,
     io::Read,
     process::exit,
     str::FromStr,
-    sync::{Arc, Mutex},
 };
 use uprobestats_android::{
     is_at_least_cinnamon_bun, is_user_build, task,
     uprobestats_service::{UprobeStatsService, UPROBESTATS_SERVICE_NAME},
 };
 use uprobestats_android_statsd::CodegenAtomWriter;
-use uprobestats_core::atom::{
-    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
-    UprobeStatsInvocationType,
-};
+use uprobestats_core::atom::{AtomWriter, CodegenAtom, UprobeStatsInvocationType};
+use uprobestats_core::task::TaskManager;
 use uprobestats_service_aidl::aidl::com::android::uprobestats::IUprobeStatsService::BnUprobeStatsService;
 
 fn main() {
@@ -60,33 +58,18 @@ fn main_impl() -> Result<()> {
 }
 
 fn handle_tasks() -> Result<()> {
-    let state = Arc::new(Mutex::new(None));
+    let state = Arc::new(TaskManager::new());
 
     // If the SDK level is less than 37, uprobestats is not allowed to run its binder service.
     // Thus, the client writes the config to the expected file
     // location and starts the uprobestats daemon via property.
     if !is_at_least_cinnamon_bun() {
         let config_bytes = file_path_to_bytes("/data/misc/uprobestats-configs/config")?;
-        let task = task::resolve_config(&config_bytes).inspect_err(|e| {
-            CodegenAtomWriter::default().write(
-                InternalErrorBuilder::new(
-                    UprobeStatsInternalErrorType::ConfigParseFailed,
-                    e.task_id().unwrap_or(-1),
-                )
-                .build(),
-            );
-        })?;
+        let task = task::resolve_config(&config_bytes)?;
 
-        let mut state = state.lock().unwrap();
-
-        task::update_polled_bpf_maps(&mut state, &task).inspect_err(|_| {
-            CodegenAtomWriter::default().write(
-                InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskConflict, task.id)
-                    .build(),
-            );
+        task::run(&state, task).inspect_err(|e| {
+            error!("{e}");
         })?;
-        task::execute(&task);
-        task::cleanup_polled_bpf_maps(&mut state, &task);
 
         return Ok(());
     };
