@@ -178,6 +178,37 @@ public class UprobeStatsTestRule implements TestRule {
         RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
     }
 
+    /** Waits for an extension atom that matches the given predicate to be reported to statsd. */
+    public <T> T waitForExtensionAtom(
+            Extension<Atom, T> extension,
+            java.util.function.Predicate<T> predicate,
+            long timeout,
+            TimeUnit unit)
+            throws Exception {
+        waitForCondition(
+                () -> {
+                    try {
+                        return getExtensionAtoms(extension).anyMatch(predicate);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                },
+                timeout,
+                unit);
+
+        return getExtensionAtoms(extension).filter(predicate).findFirst().get();
+    }
+
+    /** Waits for the given BPF program to be attached by UprobeStats. */
+    public void waitForBpfAttachment(UprobeStatsBpfProgram bpfProgram, long timeout, TimeUnit unit)
+            throws Exception {
+        waitForExtensionAtom(
+                UprobestatsExtensionAtoms.uprobeStatsBpfAttached,
+                atom -> atom.getBpfProgram() == bpfProgram,
+                timeout,
+                unit);
+    }
+
     /**
      * Asserts that the given BPF program and map path have been executed and polled by UprobeStats,
      * as evidenced by the presence of the corresponding self-metrics atoms.
@@ -314,6 +345,7 @@ public class UprobeStatsTestRule implements TestRule {
     private void initializeRegistry() throws Exception {
         ConfigUtils.removeConfig(getDevice());
         ReportUtils.clearReports(getDevice());
+        mReportedAtoms.clear();
         ExtensionRegistry registry = ExtensionRegistry.newInstance();
         UprobestatsExtensionAtoms.registerAllExtensions(registry);
         FrameworkExtensionAtoms.registerAllExtensions(registry);

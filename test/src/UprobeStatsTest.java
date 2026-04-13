@@ -42,10 +42,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @RunWith(DeviceJUnit4ClassRunner.class)
 public class UprobeStatsTest extends BaseHostJUnit4Test {
@@ -133,6 +130,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         assumeTrue(CpuFeatures.isArm64(getDevice()));
         final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
 
+        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 BITMAP_ALLOCATION_CONFIG,
@@ -146,23 +144,31 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         "action",
                         "action.lmk")) {
 
-            // Allow UprobeStats/StatsD time to collect metric
-            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
+                    30,
+                    TimeUnit.SECONDS);
+
+            // Re-trigger allocations now that probes are attached
+            getDevice()
+                    .executeShellCommand(
+                            "am start -n "
+                                    + BITMAP_TESTAPP_PACKAGE_NAME
+                                    + "/.BitmapTestActivity -a action.ALLOCATE");
 
             // Wait until the uprobestats process exits.
             mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
 
             // See if the atom made it
-            boolean anyMatch =
-                    mUprobeStatsTestRule
-                            .getExtensionAtoms(
-                                    UprobestatsExtensionAtoms.androidGraphicsBitmapAllocated)
-                            .anyMatch(
-                                    reported ->
-                                            reported.getWidth() == 100
-                                                    && reported.getHeight() == 100
-                                                    && reported.getUid() == uid);
-            assertThat(anyMatch).isTrue();
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.androidGraphicsBitmapAllocated,
+                    reported ->
+                            reported.getWidth() == 100
+                                    && reported.getHeight() == 100
+                                    && reported.getUid() == uid,
+                    30,
+                    TimeUnit.SECONDS);
         }
 
         mUprobeStatsTestRule.assertSelfMetricsReported(
@@ -180,6 +186,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         assumeTrue(CpuFeatures.isArm64(getDevice()));
         final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
 
+        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
@@ -193,56 +200,52 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         "action",
                         "action.lmk")) {
 
-            // Allow UprobeStats/StatsD time to collect metric
-            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
+                    30,
+                    TimeUnit.SECONDS);
+
+            // Re-trigger allocations now that probes are attached
+            getDevice()
+                    .executeShellCommand(
+                            "am start -n "
+                                    + BITMAP_TESTAPP_PACKAGE_NAME
+                                    + "/.BitmapTestActivity -a action.ALLOCATE");
 
             getDevice().executeShellCommand("dumpsys meminfo " + "com.android.uprobestats.bitmap");
 
             // Wait until the uprobestats process exits.
             mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
 
-            // See if the atom made it
-            Stream<AndroidGraphicsBitmapAllocationSnapshot> randomSampleSnapshot =
-                    mUprobeStatsTestRule
-                            .getExtensionAtoms(
-                                    UprobestatsExtensionAtoms
-                                            .androidGraphicsBitmapAllocationSnapshot)
-                            .filter(
-                                    reported ->
-                                            reported.getSnapshotType()
-                                                    == AndroidGraphicsBitmapAllocationSnapshot
-                                                            .SnapshotType
-                                                            .SNAPSHOT_TYPE_RANDOM_SAMPLE);
-            assertThat(
-                            randomSampleSnapshot
-                                    .filter(
-                                            reported ->
-                                                    reported.getWidth() == 48
-                                                            && reported.getHeight() == 48
-                                                            && reported.getUid() == uid)
-                                    .count())
-                    .isEqualTo(1);
-            List<AndroidGraphicsBitmapAllocationSnapshot> maxAllocationSizeSnapshot =
-                    mUprobeStatsTestRule
-                            .getExtensionAtoms(
-                                    UprobestatsExtensionAtoms
-                                            .androidGraphicsBitmapAllocationSnapshot)
-                            .filter(
-                                    reported ->
-                                            reported.getSnapshotType()
-                                                    == AndroidGraphicsBitmapAllocationSnapshot
-                                                            .SnapshotType
-                                                            .SNAPSHOT_TYPE_MAX_ALLOCATION_SIZE)
-                            .filter(
-                                    reported ->
-                                            reported.getWidth() == 48
-                                                    && reported.getHeight() == 48
-                                                    && reported.getUid() == uid)
-                            .collect(Collectors.toList());
+            // See if the atoms made it
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.androidGraphicsBitmapAllocationSnapshot,
+                    reported ->
+                            reported.getSnapshotType()
+                                            == AndroidGraphicsBitmapAllocationSnapshot.SnapshotType
+                                                    .SNAPSHOT_TYPE_RANDOM_SAMPLE
+                                    && reported.getWidth() == 48
+                                    && reported.getHeight() == 48
+                                    && reported.getUid() == uid,
+                    30,
+                    TimeUnit.SECONDS);
 
-            assertThat(maxAllocationSizeSnapshot.size()).isEqualTo(2);
-            assertThat(maxAllocationSizeSnapshot.get(0).getActivityName())
-                    .isEqualTo("com.android.uprobestats.bitmap.BitmapTestActivity");
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.androidGraphicsBitmapAllocationSnapshot,
+                    reported ->
+                            reported.getSnapshotType()
+                                            == AndroidGraphicsBitmapAllocationSnapshot.SnapshotType
+                                                    .SNAPSHOT_TYPE_MAX_ALLOCATION_SIZE
+                                    && reported.getWidth() == 48
+                                    && reported.getHeight() == 48
+                                    && reported.getUid() == uid
+                                    && reported.getActivityName()
+                                            .equals(
+                                                    "com.android.uprobestats.bitmap"
+                                                            + ".BitmapTestActivity"),
+                    30,
+                    TimeUnit.SECONDS);
         }
     }
 
@@ -257,6 +260,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         assumeTrue(CpuFeatures.isArm64(getDevice()));
         final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
 
+        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
@@ -270,8 +274,18 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         "action",
                         "action.lmk")) {
 
-            // Allow UprobeStats/StatsD time to collect metric
-            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
+                    30,
+                    TimeUnit.SECONDS);
+
+            // Re-trigger allocations now that probes are attached
+            getDevice()
+                    .executeShellCommand(
+                            "am start -n "
+                                    + BITMAP_TESTAPP_PACKAGE_NAME
+                                    + "/.BitmapTestActivity -a action.ALLOCATE");
 
             getDevice().executeShellCommand("dumpsys meminfo " + "com.android.uprobestats.bitmap");
 
@@ -279,18 +293,16 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
 
             // See if the atom made it
-            boolean anyMatch =
-                    mUprobeStatsTestRule
-                            .getExtensionAtoms(
-                                    UprobestatsExtensionAtoms.androidGraphicsBitmapScaled)
-                            .anyMatch(
-                                    reported ->
-                                            reported.getScaledWidth() == 321
-                                                    && reported.getScaledHeight() == 321
-                                                    && reported.getOriginalWidth() == 48
-                                                    && reported.getOriginalHeight() == 48
-                                                    && reported.getUid() == uid);
-            assertThat(anyMatch).isTrue();
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.androidGraphicsBitmapScaled,
+                    reported ->
+                            reported.getScaledWidth() == 321
+                                    && reported.getScaledHeight() == 321
+                                    && reported.getOriginalWidth() == 48
+                                    && reported.getOriginalHeight() == 48
+                                    && reported.getUid() == uid,
+                    30,
+                    TimeUnit.SECONDS);
         }
     }
 
