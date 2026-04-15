@@ -1,16 +1,15 @@
 //! Deals with fetching data BPF ring buffers ("maps").
-use crate::atom::CodegenAtomWriter;
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
 use anyhow::{bail, Result};
 use log::error;
-use statssocket::AStatsEventWriter;
 use std::{
     collections::HashMap,
     sync::{atomic::AtomicBool, Arc, LazyLock},
     time::Duration,
 };
+use uprobestats_android_statsd::{AStatsEventWriter, CodegenAtomWriter};
 use uprobestats_bpf::BpfRingBuffer;
 use uprobestats_core::atom::{AtomWriter, CodegenAtom};
 use uprobestats_core::bpf_handler::bitmap_allocation::{

@@ -9,12 +9,14 @@ use statslog_uprobestats::{
     uprobe_stats_internal_error::{BpfProgram as InternalErrorBpfProgram, MapPath},
     uprobe_stats_invocation,
 };
-use uprobestats_core::atom::{AtomWriter, CodegenAtom};
-
+use statssocket::{AStatsEvent, AnnotationIds_ASTATSLOG_ANNOTATION_ID_IS_UID};
+use uprobestats_core::atom::{
+    AtomWriter, CodegenAtom, Field, FieldAnnotation, UnstructuredAtom, Value,
+};
 use uprobestats_core::bpf_types::{BpfMap, BpfProgram};
 
 /// Map BpfProgram enum to statsd BpfProgram enum for uprobe_stats_bpf_attached.
-pub fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::BpfProgram {
+fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::BpfProgram {
     use uprobe_stats_bpf_attached::BpfProgram::*;
     match p {
         BpfProgram::AccessibilityDispatchGesture => {
@@ -59,7 +61,7 @@ pub fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached:
 }
 
 /// Map BpfMap enum to statsd MapPath enum for uprobe_stats_bpf_map_polled.
-pub fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
+fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
     use uprobe_stats_bpf_map_polled::MapPath::*;
     match m {
         BpfMap::AccessibilityOutputBuf => BpfMapPathAccessibilityOutputBuf,
@@ -166,43 +168,6 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
         BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
             UprobeStatsBpfMapPathUnspecified
         }
-    }
-}
-
-/// Write an internal error atom to statsd (simple version).
-pub fn write_simple_internal_error(
-    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
-    task_id: i64,
-) {
-    write_internal_error(error_type, task_id, None, None, 0);
-}
-
-/// Write an internal error atom to statsd.
-pub fn write_internal_error(
-    error_type: uprobestats_core::atom::UprobeStatsInternalErrorType,
-    task_id: i64,
-    bpf_program: Option<BpfProgram>,
-    bpf_map: Option<BpfMap>,
-    failure_point: i64,
-) {
-    let error_type = convert_to_internal_error_type_enum(error_type);
-    let bpf_program_enum = match bpf_program {
-        Some(p) => bpf_program_to_internal_error_enum(p),
-        None => InternalErrorBpfProgram::UprobeStatsBpfProgramUnspecified,
-    };
-    let map_path_enum = match bpf_map {
-        Some(m) => bpf_map_to_internal_error_enum(m),
-        None => MapPath::UprobeStatsBpfMapPathUnspecified,
-    };
-
-    if let Err(e) = uprobe_stats_internal_error::stats_write(
-        error_type,
-        task_id,
-        bpf_program_enum,
-        map_path_enum,
-        failure_point,
-    ) {
-        error!("Failed to write uprobe_stats_internal_error atom: {:?}", e);
     }
 }
 
@@ -447,5 +412,58 @@ fn convert_to_snapshot_type_enum(
         }
         2 => android_graphics_bitmap_allocation_snapshot::SnapshotType::SnapshotTypeRandomSample,
         _ => android_graphics_bitmap_allocation_snapshot::SnapshotType::SnapshotTypeUnspecified,
+    }
+}
+
+/// Implementation of `AtomWriter` for `AStatsEvent`.
+#[derive(Default, Clone, Copy)]
+pub struct AStatsEventWriter {}
+impl AtomWriter<UnstructuredAtom> for AStatsEventWriter {
+    fn write(&mut self, atom: UnstructuredAtom) {
+        let atom_id = atom.atom_id;
+        let mut event = AStatsEvent::new(atom_id);
+        for Field { value, annotations } in atom.fields {
+            match value {
+                Value::Bool(value) => {
+                    event.write_bool(value);
+                }
+                Value::Int32(value) => {
+                    event.write_int32(value);
+                }
+                Value::Int64(value) => {
+                    event.write_int64(value);
+                }
+                Value::String(value) => {
+                    if let Err(e) = event.write_string(&value) {
+                        // AStatsEvent::write_string can fail. If it fails,
+                        // the whole event is questionable, so we log
+                        // the error and skip sending this atom.
+                        log::error!(
+                            "Failed to write string {value} to AStatsEvent for atom {atom_id}: {e}"
+                        );
+                        return;
+                    }
+                }
+                Value::Int32Vec(value) => {
+                    event.write_int32_slice(&value);
+                }
+                Value::Int64Vec(value) => {
+                    event.write_int64_slice(&value);
+                }
+            }
+            for annotation in annotations {
+                match annotation {
+                    FieldAnnotation::IsUid(value) => {
+                        event.add_bool_annotation(
+                            AnnotationIds_ASTATSLOG_ANNOTATION_ID_IS_UID,
+                            value,
+                        );
+                    }
+                }
+            }
+        }
+        if let Err(e) = event.write() {
+            log::error!("Failed to write AStatsEvent for atom {atom_id}: {e}");
+        }
     }
 }

@@ -1,25 +1,23 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
 use crate::{
-    atom::{bpf_program_to_attached_enum, write_internal_error, write_simple_internal_error},
-    bpf_handler::poll_registry,
-    bpf_map::binder_transaction::BinderInterfaceMapAccessor,
-    is_user_build,
-    offsets::OffsetResolverImpl,
-    process::ProcessResolverImpl,
+    bpf_handler::poll_registry, bpf_map::binder_transaction::BinderInterfaceMapAccessor,
+    is_user_build, offsets::OffsetResolverImpl, process::ProcessResolverImpl,
 };
 use anyhow::{anyhow, bail, Result};
 use binder::LazyServiceGuard;
 use log::{debug, error, info, trace};
-use statslog_uprobestats::uprobe_stats_bpf_attached;
 use std::{
     collections::{HashMap, HashSet},
     os::fd::{AsRawFd, OwnedFd},
     sync::MutexGuard,
     thread,
 };
+use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
-use uprobestats_core::atom::UprobeStatsInternalErrorType;
+use uprobestats_core::atom::{
+    AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType,
+};
 use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::config_resolver::{
     self, ConfigError, InterfaceConfig, ResolvedProbe, ResolvedTask,
@@ -100,9 +98,12 @@ pub fn execute(task: &ResolvedTask) {
         Ok(map) => {
             if let Err(e) = attach_probes_and_poll_maps(task) {
                 if !e.is::<ReportedToStatsd>() && !e.is::<UprobeStatsError>() {
-                    write_simple_internal_error(
-                        UprobeStatsInternalErrorType::TaskExecutionFailed,
-                        task.id,
+                    CodegenAtomWriter::default().write(
+                        InternalErrorBuilder::new(
+                            UprobeStatsInternalErrorType::TaskExecutionFailed,
+                            task.id,
+                        )
+                        .build(),
                     );
                 }
                 error!("task execution failed: {e:?}");
@@ -110,9 +111,12 @@ pub fn execute(task: &ResolvedTask) {
             cleanup_binder_transaction_filters(map, task.id);
         }
         Err(e) => {
-            write_simple_internal_error(
-                UprobeStatsInternalErrorType::BinderFilterSetupFailed,
-                task.id,
+            CodegenAtomWriter::default().write(
+                InternalErrorBuilder::new(
+                    UprobeStatsInternalErrorType::BinderFilterSetupFailed,
+                    task.id,
+                )
+                .build(),
             );
             error!(
                 "Failed to setup binder transaction filters. Abandoning execution of task: {e:?}"
@@ -200,25 +204,27 @@ fn attach_probes_and_poll_maps(task: &ResolvedTask) -> Result<()> {
                     probe.bpf_program.path(),
                     e
                 );
-                write_internal_error(
-                    UprobeStatsInternalErrorType::BpfProgramAttachFailed,
-                    task.id,
-                    Some(probe.bpf_program),
-                    None,
-                    0,
+                CodegenAtomWriter::default().write(
+                    InternalErrorBuilder::new(
+                        UprobeStatsInternalErrorType::BpfProgramAttachFailed,
+                        task.id,
+                    )
+                    .with_bpf_program(probe.bpf_program)
+                    .build(),
                 );
                 ReportedToStatsd(e)
             })?;
 
-            if let Err(e) = uprobe_stats_bpf_attached::stats_write(
-                bpf_program_to_attached_enum(probe.bpf_program),
-                &probe.method_descriptor.fully_qualified_class_name,
-                &probe.method_descriptor.method_name,
-                &task.resolved_process.name,
-                task.id,
-            ) {
-                error!("Failed to write uprobe_stats_bpf_attached atom: {:?}", e);
-            }
+            CodegenAtomWriter::default().write(CodegenAtom::UprobeStatsBpfAttached {
+                bpf_program: probe.bpf_program,
+                fully_qualified_class_name: probe
+                    .method_descriptor
+                    .fully_qualified_class_name
+                    .clone(),
+                method_name: probe.method_descriptor.method_name.clone(),
+                process_name: task.resolved_process.name.clone(),
+                task_id: task.id,
+            });
             trace!(
                 "successfully attached bpf {} to {} at {}. fd: {}",
                 probe.bpf_program.path(),
@@ -272,9 +278,12 @@ fn cleanup_binder_transaction_filters(
         return;
     };
     if let Err(e) = binder_interface_bpf_map.drain() {
-        write_simple_internal_error(
-            UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
-            task_id,
+        CodegenAtomWriter::default().write(
+            InternalErrorBuilder::new(
+                UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
+                task_id,
+            )
+            .build(),
         );
         error!("Failed to drain binder interface bpf map: {e:?}");
     }
