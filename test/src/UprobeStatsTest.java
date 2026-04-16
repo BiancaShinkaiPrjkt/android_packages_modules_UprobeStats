@@ -53,8 +53,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             "test_bss_setBatteryState_artApi.textproto";
     private static final String TEMP_ALLOWLIST_CONFIG =
             "test_updateDeviceIdleTempAllowlist.textproto";
-    private static final String SET_TEMP_ALLOWLIST_STATE_CONFIG =
-            "test_setUidTempAllowlistStateLSP.textproto";
     private static final String CONFIG_NAME = "config";
     private static final String CMD_SETPROP_UPROBESTATS = "setprop ctl.start uprobestats";
     private static final String CONFIG_DIR = "/data/misc/uprobestats-configs/";
@@ -79,6 +77,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 BATTERY_STATS_CONFIG_ART,
                 UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP);
+
         // Set charging state, which should invoke BatteryStatsService#setBatteryState.
         // Assumptions:
         //   - uprobestats flag is enabled
@@ -86,18 +87,14 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         //   - said method is precompiled (specified in frameworks/base/services/art-profile)
         // If this test fails, check those assumptions first.
         DeviceUtils.setChargingState(getDevice(), 2);
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
 
         // See if the atom made it
-        TestUprobeStatsAtomReported reported =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                        .findFirst()
-                        .get();
-        assertThat(reported.getFirstField()).isEqualTo(0);
-        assertThat(reported.getSecondField()).isGreaterThan(0);
-        assertThat(reported.getThirdField()).isEqualTo(0);
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                atom ->
+                        atom.getFirstField() == 0
+                                && atom.getSecondField() > 0
+                                && atom.getThirdField() == 0);
     }
 
     @Test
@@ -108,17 +105,15 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 TEMP_ALLOWLIST_CONFIG,
                 FrameworkExtensionAtoms.DEVICE_IDLE_TEMP_ALLOWLIST_UPDATED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
+
         // Set tempallowlist
         getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.google.android.tts");
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
-
         // See if the atom made it
-        boolean anyMatch =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(FrameworkExtensionAtoms.deviceIdleTempAllowlistUpdated)
-                        .anyMatch(reported -> reported.getReason().equals("shell"));
-        assertThat(anyMatch).isTrue();
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                FrameworkExtensionAtoms.deviceIdleTempAllowlistUpdated,
+                reported -> reported.getReason().equals("shell"));
     }
 
     @Test
@@ -127,14 +122,10 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         FLAG_ENABLE_BITMAP_INSTRUMENTATION,
     })
     public void bitmapAllocation() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
-
-        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
-        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                getClass(),
-                BITMAP_ALLOCATION_CONFIG,
-                UprobestatsExtensionAtoms.ANDROID_GRAPHICS_BITMAP_ALLOCATED_FIELD_NUMBER);
+        final int uid =
+                setupBitmapTest(
+                        BITMAP_ALLOCATION_CONFIG,
+                        UprobestatsExtensionAtoms.ANDROID_GRAPHICS_BITMAP_ALLOCATED_FIELD_NUMBER);
 
         try (AutoCloseable a =
                 DeviceUtils.withActivity(
@@ -146,11 +137,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
             mUprobeStatsTestRule.waitForBpfAttachment(
                     UprobeStatsBpfProgram
-                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
-                    30,
-                    TimeUnit.SECONDS);
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT);
 
-            // Re-trigger allocations now that probes are attached
+            // Trigger allocations now that probes are attached
             getDevice()
                     .executeShellCommand(
                             "am start -n "
@@ -158,7 +147,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                                     + "/.BitmapTestActivity -a action.ALLOCATE");
 
             // Wait until the uprobestats process exits.
-            mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
+            mUprobeStatsTestRule.waitForUprobeStatsExit(90, TimeUnit.SECONDS);
 
             // See if the atom made it
             mUprobeStatsTestRule.waitForExtensionAtom(
@@ -166,9 +155,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                     reported ->
                             reported.getWidth() == 100
                                     && reported.getHeight() == 100
-                                    && reported.getUid() == uid,
-                    30,
-                    TimeUnit.SECONDS);
+                                    && reported.getUid() == uid);
         }
 
         mUprobeStatsTestRule.assertSelfMetricsReported(
@@ -183,14 +170,11 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         FLAG_ENABLE_BITMAP_SNAPSHOT,
     })
     public void bitmapAllocationSnapshot() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
-
-        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
-        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                getClass(),
-                BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
-                UprobestatsExtensionAtoms.ANDROID_GRAPHICS_BITMAP_ALLOCATION_SNAPSHOT_FIELD_NUMBER);
+        final int uid =
+                setupBitmapTest(
+                        BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
+                        UprobestatsExtensionAtoms
+                                .ANDROID_GRAPHICS_BITMAP_ALLOCATION_SNAPSHOT_FIELD_NUMBER);
 
         try (AutoCloseable a =
                 DeviceUtils.withActivity(
@@ -202,11 +186,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
             mUprobeStatsTestRule.waitForBpfAttachment(
                     UprobeStatsBpfProgram
-                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
-                    30,
-                    TimeUnit.SECONDS);
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT);
 
-            // Re-trigger allocations now that probes are attached
+            // Trigger allocations now that probes are attached
             getDevice()
                     .executeShellCommand(
                             "am start -n "
@@ -216,7 +198,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             getDevice().executeShellCommand("dumpsys meminfo " + "com.android.uprobestats.bitmap");
 
             // Wait until the uprobestats process exits.
-            mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
+            mUprobeStatsTestRule.waitForUprobeStatsExit(95, TimeUnit.SECONDS);
 
             // See if the atoms made it
             mUprobeStatsTestRule.waitForExtensionAtom(
@@ -227,9 +209,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                                                     .SNAPSHOT_TYPE_RANDOM_SAMPLE
                                     && reported.getWidth() == 48
                                     && reported.getHeight() == 48
-                                    && reported.getUid() == uid,
-                    30,
-                    TimeUnit.SECONDS);
+                                    && reported.getUid() == uid);
 
             mUprobeStatsTestRule.waitForExtensionAtom(
                     UprobestatsExtensionAtoms.androidGraphicsBitmapAllocationSnapshot,
@@ -243,9 +223,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                                     && reported.getActivityName()
                                             .equals(
                                                     "com.android.uprobestats.bitmap"
-                                                            + ".BitmapTestActivity"),
-                    30,
-                    TimeUnit.SECONDS);
+                                                            + ".BitmapTestActivity"));
         }
     }
 
@@ -257,14 +235,10 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         FLAG_ENABLE_BITMAP_SCALED_INSTRUMENTATION,
     })
     public void bitmapAllocationScaled() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
-
-        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
-        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                getClass(),
-                BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
-                UprobestatsExtensionAtoms.ANDROID_GRAPHICS_BITMAP_SCALED_FIELD_NUMBER);
+        final int uid =
+                setupBitmapTest(
+                        BITMAP_ALLOCATION_SNAPSHOT_CONFIG,
+                        UprobestatsExtensionAtoms.ANDROID_GRAPHICS_BITMAP_SCALED_FIELD_NUMBER);
 
         try (AutoCloseable a =
                 DeviceUtils.withActivity(
@@ -276,11 +250,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
             mUprobeStatsTestRule.waitForBpfAttachment(
                     UprobeStatsBpfProgram
-                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT,
-                    30,
-                    TimeUnit.SECONDS);
+                            .PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT);
 
-            // Re-trigger allocations now that probes are attached
+            // Trigger allocations now that probes are attached
             getDevice()
                     .executeShellCommand(
                             "am start -n "
@@ -290,7 +262,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             getDevice().executeShellCommand("dumpsys meminfo " + "com.android.uprobestats.bitmap");
 
             // Wait until the uprobestats process exits.
-            mUprobeStatsTestRule.waitForUprobeStatsToExit(95, TimeUnit.SECONDS);
+            mUprobeStatsTestRule.waitForUprobeStatsExit(30, TimeUnit.SECONDS);
 
             // See if the atom made it
             mUprobeStatsTestRule.waitForExtensionAtom(
@@ -300,9 +272,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                                     && reported.getScaledHeight() == 321
                                     && reported.getOriginalWidth() == 48
                                     && reported.getOriginalHeight() == 48
-                                    && reported.getUid() == uid,
-                    30,
-                    TimeUnit.SECONDS);
+                                    && reported.getUid() == uid);
         }
     }
 
@@ -316,20 +286,18 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 BINDER_TRANSACTION_CONFIG,
                 UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL);
+
         // Should trigger IBatteryStats#noteStartSensor
         DeviceUtils.turnScreenOff(getDevice());
         DeviceUtils.turnScreenOn(getDevice());
 
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
-
         // See if the atom made it
         TestUprobeStatsAtomReported reported =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                        .filter(atom -> atom.getSecondField() == 1) // Code == 1 (noteStartSensor)
-                        .findFirst()
-                        .orElseThrow(() -> new AssertionError("Atom 915 not found"));
+                mUprobeStatsTestRule.waitForExtensionAtom(
+                        UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                        atom -> atom.getSecondField() == 1); // Code == 1 (noteStartSensor)
 
         assertThat(reported.getFirstField()).isGreaterThan(0); // Calling UID
         assertThat(reported.getSecondField()).isEqualTo(1); // Code
@@ -383,6 +351,11 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobestatsExtensionAtoms
                         .BIND_SERVICE_LOCKED_WITH_BAL_FLAGS_UIDS_REPORTED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_SET_COMPONENT_ENABLED_SETTING);
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_BIND_SERVICE_LOCKED);
+
         // enable and disable a non-launcher component
         getDevice()
                 .executeShellCommand(
@@ -403,38 +376,29 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 .executeShellCommand(
                         "am start -n" + " com.android.uprobestats.disruptive/.TestActivity");
 
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+        // See if the atoms made it
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                atom ->
+                        atom.getClassName()
+                                        .equals("com.android.uprobestats.disruptive.TestActivity")
+                                && atom.getPackageName()
+                                        .equals("com.android.uprobestats.disruptive")
+                                && atom.getNewState() == 2
+                                && atom.getCallingPackageName().equals("shell")
+                                && !atom.getIsLauncherActivity());
 
-        SetComponentEnabledSettingReported reported =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(
-                                UprobestatsExtensionAtoms.setComponentEnabledSettingReported)
-                        .findFirst()
-                        .get();
-        assertThat(reported.getNewState())
-                .isEqualTo(2); // PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        assertThat(reported.getPackageName()).isEqualTo("com.android.uprobestats.disruptive");
-        assertThat(reported.getClassName())
-                .isEqualTo("com.android.uprobestats.disruptive.TestActivity");
-        assertThat(reported.getCallingPackageName()).isEqualTo("shell");
-        assertThat(reported.getIsLauncherActivity()).isFalse();
-
-        SetComponentEnabledSettingReported launcherReported =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(
-                                UprobestatsExtensionAtoms.setComponentEnabledSettingReported)
-                        .skip(1)
-                        .findFirst()
-                        .get();
-        assertThat(launcherReported.getNewState())
-                .isEqualTo(2); // PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        assertThat(launcherReported.getPackageName())
-                .isEqualTo("com.android.uprobestats.disruptive");
-        assertThat(launcherReported.getClassName())
-                .isEqualTo("com.android.uprobestats.disruptive.TestLauncherActivity");
-        assertThat(launcherReported.getCallingPackageName()).isEqualTo("shell");
-        assertThat(launcherReported.getIsLauncherActivity()).isTrue();
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                atom ->
+                        atom.getClassName()
+                                        .equals(
+                                                "com.android.uprobestats.disruptive.TestLauncherActivity")
+                                && atom.getPackageName()
+                                        .equals("com.android.uprobestats.disruptive")
+                                && atom.getNewState() == 2
+                                && atom.getCallingPackageName().equals("shell")
+                                && atom.getIsLauncherActivity());
 
         DisabledLauncherActivityUidsReported disabledLauncherActivityUidsReported =
                 mUprobeStatsTestRule
@@ -553,20 +517,22 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         final String triggerAction = testAppPackage + ".TRIGGER_ACTION";
 
         // Enable accessibility service for the test app
-        getDevice().executeShellCommand("settings put secure enabled_accessibility_services "
-                + testAppPackage + "/.AccessibilityTestService");
+        getDevice()
+                .executeShellCommand(
+                        "settings put secure enabled_accessibility_services "
+                                + testAppPackage
+                                + "/.AccessibilityTestService");
         getDevice().executeShellCommand("settings put secure accessibility_enabled 1");
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 "runtime_permission.textproto",
-                UprobestatsExtensionAtoms.ACCESSIBILITY_RUNTIME_PERMISSION_GRANT_REPORTED_FIELD_NUMBER);
+                UprobestatsExtensionAtoms
+                        .ACCESSIBILITY_RUNTIME_PERMISSION_GRANT_REPORTED_FIELD_NUMBER);
 
         // Wait for BPF to attach
         mUprobeStatsTestRule.waitForBpfAttachment(
-                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_GRANT_RUNTIME_PERMISSION,
-                30,
-                TimeUnit.SECONDS);
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_GRANT_RUNTIME_PERMISSION);
 
         // Trigger accessibility event (gesture/transaction)
         getDevice().executeShellCommand("am broadcast -a " + triggerAction);
@@ -575,7 +541,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_SHORT);
 
         // Grant runtime permission (must be last step)
-        getDevice().executeShellCommand("pm grant " + testAppPackage + " android.permission.CAMERA");
+        getDevice()
+                .executeShellCommand("pm grant " + testAppPackage + " android.permission.CAMERA");
 
         // Assert metrics reported
         mUprobeStatsTestRule.assertSelfMetricsReported(
@@ -587,9 +554,34 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobestatsExtensionAtoms.accessibilityRuntimePermissionGrantReported,
                 reported ->
                         reported.getPermissionName().equals("android.permission.CAMERA")
-                                && reported.getPrecedingAccessibilityServiceConnectionCodeCount() > 0,
-                30,
-                TimeUnit.SECONDS);
+                                && reported.getPrecedingAccessibilityServiceConnectionCodeCount()
+                                        > 0);
+    }
+
+    private int setupBitmapTest(String configName, int fieldNumber) throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
+
+        // Warm-up launch (triggering dex2oat, verification, etc.)
+        getDevice()
+                .executeShellCommand(
+                        "am start -W -n " + BITMAP_TESTAPP_PACKAGE_NAME + "/.BitmapTestActivity");
+        mUprobeStatsTestRule.waitForProcess(BITMAP_TESTAPP_PACKAGE_NAME, 15, TimeUnit.SECONDS);
+
+        // Now kill the app to make sure we re-start it cleanly
+        getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
+        mUprobeStatsTestRule.waitForProcessExit(BITMAP_TESTAPP_PACKAGE_NAME, 5, TimeUnit.SECONDS);
+
+        // Only now should we start
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(), configName, fieldNumber);
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.uprobeStatsInvocation, atom -> true);
+
+        // Give uprobestats time to trigger the process observer
+        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+
+        return uid;
     }
 
     private void genericInstrumentationTest(
@@ -611,8 +603,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                     config,
                     UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
-            // Allow UprobeStats/StatsD time to get set up and listening
-            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+            mUprobeStatsTestRule.waitForBpfAttachment(bpfProgram);
 
             StringBuilder command =
                     new StringBuilder("am start -n ")
@@ -638,16 +629,13 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
             if (expectedValues != null) {
                 // See if the atom made it
-                TestUprobeStatsAtomReported reported =
-                        mUprobeStatsTestRule
-                                .getExtensionAtoms(
-                                        UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                                .findFirst()
-                                .get();
-                assertThat(reported.getFirstField())
-                        .isEqualTo(Integer.toUnsignedLong(expectedValues.intVal));
-                assertThat(reported.getSecondField()).isEqualTo(expectedValues.boolVal ? 1 : 0);
-                assertThat(reported.getThirdField()).isEqualTo(expectedValues.longVal);
+                mUprobeStatsTestRule.waitForExtensionAtom(
+                        UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                        atom ->
+                                atom.getFirstField()
+                                                == Integer.toUnsignedLong(expectedValues.intVal)
+                                        && atom.getSecondField() == (expectedValues.boolVal ? 1 : 0)
+                                        && atom.getThirdField() == expectedValues.longVal);
             }
 
             mUprobeStatsTestRule.assertSelfMetricsReported(

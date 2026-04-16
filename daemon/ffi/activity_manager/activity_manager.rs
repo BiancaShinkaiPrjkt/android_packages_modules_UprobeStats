@@ -6,8 +6,8 @@ use activity_manager_bindgen::{
     ffi_AActivityManager_ProcessObserver_setOnProcessDied,
     ffi_AActivityManager_ProcessObserver_setOnProcessStarted,
     ffi_AActivityManager_createProcessObserver, ffi_AActivityManager_destroyProcessObserver,
-    ffi_AActivityManager_registerProcessObserver, AActivityManager_ForegroundActivitiesState,
-    AActivityManager_ProcessObserver,
+    ffi_AActivityManager_registerProcessObserver, ffi_AActivityManager_unregisterProcessObserver,
+    AActivityManager_ForegroundActivitiesState, AActivityManager_ProcessObserver,
 };
 use anyhow::{bail, Result};
 use std::ffi::{c_void, CStr};
@@ -116,6 +116,7 @@ impl Drop for ProcessObserver {
         // SAFETY: `instance` is a valid pointer to an AActivityManager_ProcessObserver,
         // and it's being destroyed, so it's safe to destroy.
         unsafe {
+            ffi_AActivityManager_unregisterProcessObserver(self.instance.as_ptr());
             ffi_AActivityManager_destroyProcessObserver(self.instance.as_ptr());
         }
     }

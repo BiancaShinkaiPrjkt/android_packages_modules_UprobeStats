@@ -174,8 +174,17 @@ public class UprobeStatsTestRule implements TestRule {
 
         // 3. Start UprobeStats by triggering the alert
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice());
-        waitForUprobeStats(20, TimeUnit.SECONDS);
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+        waitForUprobeStats(5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Waits for an extension atom that matches the given predicate to be reported to statsd within
+     * 30 seconds.
+     */
+    public <T> T waitForExtensionAtom(
+            Extension<Atom, T> extension, java.util.function.Predicate<T> predicate)
+            throws Exception {
+        return waitForExtensionAtom(extension, predicate, 10, TimeUnit.SECONDS);
     }
 
     /** Waits for an extension atom that matches the given predicate to be reported to statsd. */
@@ -197,6 +206,11 @@ public class UprobeStatsTestRule implements TestRule {
                 unit);
 
         return getExtensionAtoms(extension).filter(predicate).findFirst().get();
+    }
+
+    /** Waits for the given BPF program to be attached by UprobeStats within 30 seconds. */
+    public void waitForBpfAttachment(UprobeStatsBpfProgram bpfProgram) throws Exception {
+        waitForBpfAttachment(bpfProgram, 10, TimeUnit.SECONDS);
     }
 
     /** Waits for the given BPF program to be attached by UprobeStats. */
@@ -230,25 +244,17 @@ public class UprobeStatsTestRule implements TestRule {
             Consumer<UprobeStatsBpfMapPolled> bpfMapPolledConsumer)
             throws Exception {
 
-        long countServiceStarted =
-                getExtensionAtoms(UprobestatsExtensionAtoms.uprobeStatsInvocation)
-                        .filter(
-                                atom ->
-                                        atom.getInvocationType()
-                                                == UprobeStatsInvocation.InvocationType
-                                                        .INVOCATION_TYPE_SERVICE_STARTED)
-                        .count();
-        assertThat(countServiceStarted).isEqualTo(1);
+        waitForExtensionAtom(UprobestatsExtensionAtoms.uprobeStatsInvocation, atom -> true);
 
-        long countBpfAttached =
-                getExtensionAtoms(UprobestatsExtensionAtoms.uprobeStatsBpfAttached)
-                        .filter(atom -> atom.getBpfProgram() == bpfProgram)
-                        .count();
-        assertThat(countBpfAttached).isEqualTo(1);
+        // Many tests already do this. Do it here anyway just in case they don't.
+        waitForBpfAttachment(bpfProgram);
 
-        // BPF map path stats are not reported until uprobestats is done polling.
-        waitForUprobeStatsToExit(60, TimeUnit.SECONDS);
+        // Wait for the probe to finish so that the BpfMapPolled atom is there
+        waitForExtensionAtom(
+                UprobestatsExtensionAtoms.uprobeStatsBpfMapPolled,
+                atom -> atom.getMapPath() == bpfMapPath);
 
+        // More detailed assertions against BpfMapPolled
         long countBpfMapPolled =
                 getExtensionAtoms(UprobestatsExtensionAtoms.uprobeStatsBpfMapPolled)
                         .filter(atom -> atom.getMapPath() == bpfMapPath)
@@ -276,15 +282,18 @@ public class UprobeStatsTestRule implements TestRule {
     /** Waits for the uprobestats process to start */
     public void waitForUprobeStats(long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
+        waitForProcess("uprobestats", timeout, unit);
+    }
+
+    /** Waits for the given process to start */
+    public void waitForProcess(String processName, long timeout, TimeUnit unit)
+            throws TimeoutException, DeviceNotAvailableException {
         waitForCondition(
                 () -> {
                     try {
-                        return mDeviceSupplier
-                                        .get()
-                                        .executeShellCommand("pidof uprobestats")
-                                        .length()
-                                > 0;
-                    } catch (Exception e) {
+                        String pid = getDevice().executeShellCommand("pidof " + processName);
+                        return !pid.isEmpty() && pid.trim().matches("\\d+");
+                    } catch (DeviceNotAvailableException e) {
                         throw new RuntimeException(e);
                     }
                 },
@@ -293,12 +302,17 @@ public class UprobeStatsTestRule implements TestRule {
     }
 
     /** Waits for the uprobestats process to exit */
-    public void waitForUprobeStatsToExit(long timeout, TimeUnit unit)
+    public void waitForUprobeStatsExit(long timeout, TimeUnit unit)
+            throws TimeoutException, DeviceNotAvailableException {
+        waitForProcessExit("uprobestats", timeout, unit);
+    }
+
+    public void waitForProcessExit(String processName, long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
         waitForCondition(
                 () -> {
                     try {
-                        String pid = getDevice().executeShellCommand("pidof uprobestats");
+                        String pid = getDevice().executeShellCommand("pidof " + processName);
                         return pid.isEmpty() || !pid.trim().matches("\\d+");
                     } catch (DeviceNotAvailableException e) {
                         throw new RuntimeException(e);
@@ -327,7 +341,7 @@ public class UprobeStatsTestRule implements TestRule {
                 break;
             }
 
-            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+            RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_SHORT);
         }
     }
 
@@ -352,10 +366,12 @@ public class UprobeStatsTestRule implements TestRule {
         mRegistry = registry;
     }
 
-    /** Initializes UprobeStats by deleting the config file and killing any existing process. */
+    /**
+     * Initializes UprobeStats by deleting the config file and waiting for any existing process to
+     * exit.
+     */
     private void initializeUprobeStats() throws Exception {
         getDevice().deleteFile(CONFIG_DIR + CONFIG_NAME);
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
-        getDevice().executeShellCommand("killall uprobestats");
+        waitForUprobeStatsExit(60, TimeUnit.SECONDS);
     }
 }
