@@ -33,7 +33,7 @@ struct BpfRingBufHandle {
 
 BpfRingBufHandle* bpfRingBufCreate(const char* mapPath, size_t valueSize) {
   auto result = android::bpf::BpfRingbufSized::Create(mapPath, valueSize);
-  if (!result.ok()) {
+  if (!result.has_value()) {
     LOG(ERROR) << "Failed to create BpfRingbufSized: "
                << result.error().message();
     return nullptr;
@@ -45,7 +45,7 @@ void bpfRingBufDestroy(BpfRingBufHandle* handle) { delete handle; }
 
 int bpfRingBufDiscard(const char *mapPath) {
   auto result = android::bpf::BpfRingbufSized::Create(mapPath, 1);
-  if (!result.ok()) {
+  if (!result.has_value()) {
     if (result.error().code() == ENOENT) {
       return 0;
     }
@@ -66,7 +66,7 @@ int bpfRingBufPoll(BpfRingBufHandle* handle, int timeoutMs,
   }
   auto count = handle->ringbuf->ConsumeAll(
       [&](const void* value) { callback(value, cookie); });
-  if (!count.ok()) {
+  if (!count.has_value()) {
     LOG(ERROR) << "Failed to consume events from ring buffer. Error: "
                << count.error().message();
     return -2;
