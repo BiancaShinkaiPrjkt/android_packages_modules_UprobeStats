@@ -35,9 +35,15 @@ impl IUprobeStatsService for UprobeStatsService {
             invocation_type: UprobeStatsInvocationType::StartTasksReceived,
         });
 
+        // Create a guard immediately to prevent lazy service shutdown while the thread is starting.
+        let guard = binder::LazyServiceGuard::new();
+
         let config = config.to_vec();
         let state = self.state.clone();
         thread::spawn(move || {
+            // Move the guard into the thread so it stays alive until the task is done.
+            let _guard = guard;
+
             let task = match task::resolve_config(&config) {
                 Ok(task) => task,
                 Err(e) => {
