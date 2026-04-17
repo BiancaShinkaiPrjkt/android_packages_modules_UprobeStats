@@ -3,7 +3,7 @@ use crate::{
     bpf_handler::Handler,
     bpf_types::BpfMap,
     config_resolver::ResolvedTask,
-    error::UprobeStatsError,
+    error::UprobeStatsErrorKind,
     string::bytes_as_str,
 };
 use anyhow::{bail, Result};
@@ -236,7 +236,7 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
 
     fn on_item(&mut self, _task: &ResolvedTask, data: &KeepAliveEvent) -> Result<()> {
         if data.error_code < 0 {
-            return Err(UprobeStatsError::BpfProgramError(data.error_code.into()).into());
+            return Err(UprobeStatsErrorKind::BpfProgramError(data.error_code.into()).into());
         }
 
         // Early filtering to avoid string allocations and processing overhead
@@ -270,11 +270,11 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
             let pkg_empty = package_name.is_empty();
             let tag_empty = tag.is_empty();
             if pkg_empty && tag_empty {
-                return Err(UprobeStatsError::BpfDataInvalid(3).into());
+                return Err(UprobeStatsErrorKind::BpfDataInvalid(3).into());
             } else if pkg_empty {
-                return Err(UprobeStatsError::BpfDataInvalid(1).into());
+                return Err(UprobeStatsErrorKind::BpfDataInvalid(1).into());
             } else if tag_empty {
-                return Err(UprobeStatsError::BpfDataInvalid(2).into());
+                return Err(UprobeStatsErrorKind::BpfDataInvalid(2).into());
             }
         }
 
@@ -950,8 +950,8 @@ mod tests {
 
         let result = handler.on_item(&task, &data);
         assert!(matches!(
-            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
-            Some(UprobeStatsError::BpfProgramError(-1))
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsErrorKind>()),
+            Some(UprobeStatsErrorKind::BpfProgramError(-1))
         ));
         assert!(handler.writer.written.is_empty());
         Ok(())
@@ -975,8 +975,8 @@ mod tests {
         );
         let result = handler.on_item(&task, &data);
         assert!(matches!(
-            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
-            Some(UprobeStatsError::BpfDataInvalid(1))
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsErrorKind>()),
+            Some(UprobeStatsErrorKind::BpfDataInvalid(1))
         ));
 
         // empty tag
@@ -991,8 +991,8 @@ mod tests {
         );
         let result = handler.on_item(&task, &data);
         assert!(matches!(
-            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
-            Some(UprobeStatsError::BpfDataInvalid(2))
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsErrorKind>()),
+            Some(UprobeStatsErrorKind::BpfDataInvalid(2))
         ));
 
         // empty tag and package_name
@@ -1007,8 +1007,8 @@ mod tests {
         );
         let result = handler.on_item(&task, &data);
         assert!(matches!(
-            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsError>()),
-            Some(UprobeStatsError::BpfDataInvalid(3))
+            result.as_ref().err().and_then(|e| e.downcast_ref::<UprobeStatsErrorKind>()),
+            Some(UprobeStatsErrorKind::BpfDataInvalid(3))
         ));
 
         Ok(())

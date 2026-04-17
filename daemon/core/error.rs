@@ -17,21 +17,60 @@
 //! Specific errors for UprobeStats.
 
 /// Specific error variants for UprobeStats.
+use crate::bpf_types::{BpfMap, BpfProgram};
+use std::fmt;
+
+/// Error type for UprobeStats operations, carrying context about the BPF program and map.
+#[derive(Debug)]
+pub struct UprobeStatsError {
+    /// The BPF program associated with the error, if any.
+    pub bpf_program: Option<BpfProgram>,
+    /// The BPF map associated with the error, if any.
+    pub bpf_map: Option<BpfMap>,
+    /// The kind of error that occurred.
+    pub kind: UprobeStatsErrorKind,
+}
+
+impl fmt::Display for UprobeStatsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "UprobeStats error in program {:?} on map {:?}: {}",
+            self.bpf_program, self.bpf_map, self.kind
+        )
+    }
+}
+
+impl std::error::Error for UprobeStatsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.kind)
+    }
+}
+
+/// Specific kinds of errors that can occur in UprobeStats.
 #[derive(thiserror::Error, Debug)]
-pub enum UprobeStatsError {
-    /// The BPF program itself reported an error state.
-    /// The value is a hint from the BPF program itself about what went wrong.
+pub enum UprobeStatsErrorKind {
+    /// An error reported by the BPF program itself (e.g. failure point).
     #[error("BPF program error: {0}")]
     BpfProgramError(i64),
 
-    /// Data received from BPF is malformed or logically invalid.
-    /// The value is a hint from the BPF handler about what went wrong.
+    /// Data read from the BPF ring buffer was invalid.
     #[error("BPF data invalid: {0}")]
     BpfDataInvalid(i64),
-}
 
-/// Marker for an error that has already been reported to statsd.
-/// This is used to prevent duplicative reporting at execution boundaries.
-#[derive(thiserror::Error, Debug)]
-#[error(transparent)]
-pub struct ReportedToStatsd(pub anyhow::Error);
+    /// Failed to poll the BPF ring buffer.
+    #[error("BPF ring buffer poll failed")]
+    BpfRingBufferPollFailed(#[source] anyhow::Error),
+
+    /// Failed to attach the BPF program.
+    #[error("BPF program attach failed")]
+    BpfProgramAttachFailed(#[source] anyhow::Error),
+
+    /// Failed to create BPF ring buffer.
+    #[error("BPF ring buffer create failed")]
+    BpfRingBufferCreateFailed(#[source] anyhow::Error),
+
+    /// A generic error.
+    #[error(transparent)]
+    GenericError(#[from] anyhow::Error),
+}

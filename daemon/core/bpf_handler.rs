@@ -1,11 +1,11 @@
 //! Handles the data emitted from eBPF programs via their associated maps.
-use crate::atom::{AtomWriter, CodegenAtom, UprobeStatsInternalErrorType};
+use crate::atom::{AtomWriter, CodegenAtom};
 use crate::bpf_types::{BpfMap, BpfProgram};
 use crate::config_resolver::ResolvedTask;
-use crate::error::{ReportedToStatsd, UprobeStatsError};
+use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
 use crate::timer::Timer;
 use anyhow::Result;
-use log::{debug, error, trace};
+use log::{debug, trace};
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -109,15 +109,12 @@ where
         let result = match ring_buffer.poll(remaining_millis) {
             Ok(res) => res,
             Err(e) => {
-                error!("Failed to poll BPF ring buffer for map_path {}: {:?}", map_path, e);
-                writer.write(CodegenAtom::UprobeStatsInternalError {
-                    error_type: UprobeStatsInternalErrorType::BpfRingBufferPollFailed,
-                    task_id: task.id,
+                return Err(UprobeStatsError {
                     bpf_program: H::PROG,
                     bpf_map: Some(H::MAP),
-                    failure_point: 0,
-                });
-                return Err(ReportedToStatsd(e).into());
+                    kind: UprobeStatsErrorKind::BpfRingBufferPollFailed(e),
+                }
+                .into());
             }
         };
 
@@ -126,24 +123,13 @@ where
 
         for i in &result {
             if let Err(e) = handler.on_item(task, i) {
-                error!("Error in on_item for map_path {}: {:?}", map_path, e);
-                let (error_type, failure_point) = match e.downcast_ref::<UprobeStatsError>() {
-                    Some(UprobeStatsError::BpfProgramError(point)) => {
-                        (UprobeStatsInternalErrorType::BpfProgramError, *point)
-                    }
-                    Some(UprobeStatsError::BpfDataInvalid(point)) => {
-                        (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *point)
-                    }
-                    _ => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0),
+                let kind = match e.downcast::<UprobeStatsErrorKind>() {
+                    Ok(k) => k,
+                    Err(e) => UprobeStatsErrorKind::GenericError(e),
                 };
-                writer.write(CodegenAtom::UprobeStatsInternalError {
-                    error_type,
-                    task_id: task.id,
-                    bpf_program: H::PROG,
-                    bpf_map: Some(H::MAP),
-                    failure_point,
-                });
-                return Err(ReportedToStatsd(e).into());
+                return Err(
+                    UprobeStatsError { bpf_program: H::PROG, bpf_map: Some(H::MAP), kind }.into()
+                );
             }
         }
     }
@@ -162,7 +148,7 @@ where
 mod tests {
     use super::*;
     use crate::atom::test::TestAtomWriter;
-    use crate::atom::{CodegenAtom, UprobeStatsInternalErrorType};
+    use crate::atom::CodegenAtom;
     use crate::config_resolver::{ResolvedProcess, ResolvedTask};
     use anyhow::anyhow;
     use std::collections::HashSet;
@@ -212,10 +198,10 @@ mod tests {
                     Ok(())
                 }
                 TestErrorType::ProgramError(point) => {
-                    Err(anyhow!(UprobeStatsError::BpfProgramError(point)))
+                    Err(anyhow!(UprobeStatsErrorKind::BpfProgramError(point)))
                 }
                 TestErrorType::DataInvalid(point) => {
-                    Err(anyhow!(UprobeStatsError::BpfDataInvalid(point)))
+                    Err(anyhow!(UprobeStatsErrorKind::BpfDataInvalid(point)))
                 }
                 TestErrorType::Generic => Err(anyhow!("generic error")),
             }
@@ -320,23 +306,11 @@ mod tests {
         assert!(result.is_err());
         assert!(!finished_called);
         assert!(items_received.is_empty());
-        assert_eq!(writer.written.len(), 1);
-        match &writer.written[0] {
-            CodegenAtom::UprobeStatsInternalError {
-                error_type,
-                task_id,
-                bpf_program,
-                bpf_map,
-                failure_point,
-            } => {
-                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfRingBufferPollFailed);
-                assert_eq!(*task_id, 123);
-                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
-                assert_eq!(*failure_point, 0);
-            }
-            _ => panic!("Expected UprobeStatsInternalError"),
-        }
+        let err = result.unwrap_err();
+        let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert!(matches!(u_err.kind, UprobeStatsErrorKind::BpfRingBufferPollFailed(_)));
     }
 
     #[test]
@@ -366,22 +340,13 @@ mod tests {
         assert!(result.is_err());
         assert!(!finished_called);
         assert!(items_received.is_empty());
-        assert_eq!(writer.written.len(), 1);
-        match &writer.written[0] {
-            CodegenAtom::UprobeStatsInternalError {
-                error_type,
-                task_id,
-                bpf_program,
-                bpf_map,
-                failure_point,
-            } => {
-                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfProgramError);
-                assert_eq!(*task_id, 123);
-                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
-                assert_eq!(*failure_point, 42);
-            }
-            _ => panic!("Expected UprobeStatsInternalError"),
+        let err = result.unwrap_err();
+        let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        match u_err.kind {
+            UprobeStatsErrorKind::BpfProgramError(point) => assert_eq!(point, 42),
+            _ => panic!("Expected BpfProgramError"),
         }
     }
 
@@ -412,22 +377,13 @@ mod tests {
         assert!(result.is_err());
         assert!(!finished_called);
         assert!(items_received.is_empty());
-        assert_eq!(writer.written.len(), 1);
-        match &writer.written[0] {
-            CodegenAtom::UprobeStatsInternalError {
-                error_type,
-                task_id,
-                bpf_program,
-                bpf_map,
-                failure_point,
-            } => {
-                assert_eq!(*error_type, UprobeStatsInternalErrorType::BpfRingBufferDataInvalid);
-                assert_eq!(*task_id, 123);
-                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
-                assert_eq!(*failure_point, 99);
-            }
-            _ => panic!("Expected UprobeStatsInternalError"),
+        let err = result.unwrap_err();
+        let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        match u_err.kind {
+            UprobeStatsErrorKind::BpfDataInvalid(point) => assert_eq!(point, 99),
+            _ => panic!("Expected BpfDataInvalid"),
         }
     }
 
@@ -458,22 +414,10 @@ mod tests {
         assert!(result.is_err());
         assert!(!finished_called);
         assert!(items_received.is_empty());
-        assert_eq!(writer.written.len(), 1);
-        match &writer.written[0] {
-            CodegenAtom::UprobeStatsInternalError {
-                error_type,
-                task_id,
-                bpf_program,
-                bpf_map,
-                failure_point,
-            } => {
-                assert_eq!(*error_type, UprobeStatsInternalErrorType::TaskExecutionFailed);
-                assert_eq!(*task_id, 123);
-                assert_eq!(*bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-                assert_eq!(*bpf_map, Some(BpfMap::ArtTestOutputBufJit));
-                assert_eq!(*failure_point, 0);
-            }
-            _ => panic!("Expected UprobeStatsInternalError"),
-        }
+        let err = result.unwrap_err();
+        let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert!(matches!(u_err.kind, UprobeStatsErrorKind::GenericError(_)));
     }
 }
