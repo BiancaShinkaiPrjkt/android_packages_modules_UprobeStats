@@ -5,7 +5,6 @@ use crate::{
     is_user_build, offsets::OffsetResolverImpl, process::ProcessResolverImpl,
 };
 use anyhow::Result;
-use binder::LazyServiceGuard;
 use std::ffi::c_ulong;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -19,7 +18,6 @@ struct AndroidTaskInterface;
 impl TaskInterface for AndroidTaskInterface {
     type Fd = OwnedFd;
     type BinderFilterMap = BinderInterfaceMapAccessor;
-    type LifecycleGuard = LazyServiceGuard;
 
     fn attach_uprobe(
         &mut self,
@@ -53,10 +51,6 @@ impl TaskInterface for AndroidTaskInterface {
 
     fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()> {
         map.drain()
-    }
-
-    fn acquire_lifecycle_guard(&self) -> Self::LifecycleGuard {
-        LazyServiceGuard::new()
     }
 }
 

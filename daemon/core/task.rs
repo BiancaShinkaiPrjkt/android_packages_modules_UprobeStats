@@ -19,10 +19,6 @@ pub trait TaskInterface {
     /// The type of the binder filter map handle.
     type BinderFilterMap;
 
-    /// Some reference-counted type that tells the OS when the entire daemon can be torn down.
-    /// Used to keep the daemon alive while there are tasks running.
-    type LifecycleGuard;
-
     /// Attaches a uprobe to the given method in the specified process.
     fn attach_uprobe(
         &mut self,
@@ -48,9 +44,6 @@ pub trait TaskInterface {
 
     /// Drains the map.
     fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()>;
-
-    /// Acquires a guard that keeps the service alive while tasks are running.
-    fn acquire_lifecycle_guard(&self) -> Self::LifecycleGuard;
 }
 
 /// Tracks actively polled BPF maps and detects conflicts between tasks.
@@ -128,10 +121,6 @@ impl TaskManager {
             );
             return Err(e);
         }
-
-        // Acquire the lifecycle guard to increment its ref count, and decrement when
-        // execution and cleanup are finished.
-        let _lifecycle_guard = task_interface.acquire_lifecycle_guard();
 
         execute(&task, task_interface, writer, poll_fn);
 
@@ -393,26 +382,8 @@ mod tests {
         ResolvedProbe, ResolvedProcess, ResolvedTask,
     };
     use std::collections::{HashMap, HashSet};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
-    };
+    use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
-
-    struct TestGuard {
-        count: Arc<AtomicUsize>,
-    }
-    impl TestGuard {
-        fn new(count: Arc<AtomicUsize>) -> Self {
-            count.fetch_add(1, Ordering::SeqCst);
-            Self { count }
-        }
-    }
-    impl Drop for TestGuard {
-        fn drop(&mut self) {
-            self.count.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
 
     #[derive(Default)]
     struct TestTaskInterface {
@@ -421,13 +392,11 @@ mod tests {
         should_fail_drain_binder_filter_map: bool,
         should_fail_discard_ring_buffer: bool,
         mock_map_content: HashMap<String, Vec<c_ulong>>,
-        guard_count: Arc<AtomicUsize>,
     }
 
     impl TaskInterface for TestTaskInterface {
         type Fd = i32;
         type BinderFilterMap = ();
-        type LifecycleGuard = TestGuard;
 
         fn attach_uprobe(
             &mut self,
@@ -473,10 +442,6 @@ mod tests {
             }
             self.mock_map_content.clear();
             Ok(())
-        }
-
-        fn acquire_lifecycle_guard(&self) -> Self::LifecycleGuard {
-            TestGuard::new(self.guard_count.clone())
         }
     }
 
@@ -739,8 +704,6 @@ mod tests {
         let mut task = create_test_task();
         task.bpf_maps.insert(BpfMap::BinderOutputBuf);
 
-        let count = Arc::new(AtomicUsize::new(0));
-
         let (started_tx, started_rx) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         let rx = Mutex::new(rx);
@@ -753,26 +716,19 @@ mod tests {
 
         let manager_clone = manager.clone();
         let task_clone = task.clone();
-        let count_clone = count.clone();
         let handle = thread::spawn(move || {
-            let mut task_interface =
-                TestTaskInterface { guard_count: count_clone.clone(), ..Default::default() };
+            let mut task_interface = TestTaskInterface::default();
             let mut writer = TestAtomWriter::default();
             manager_clone.run_task(task_clone, &mut task_interface, &mut writer, poll_fn).unwrap();
         });
 
         started_rx.recv().unwrap();
-        // Assert that the first task acquired the guard
-        assert_eq!(count.load(Ordering::SeqCst), 1);
 
-        let mut task_interface2 =
-            TestTaskInterface { guard_count: count.clone(), ..Default::default() };
+        let mut task_interface2 = TestTaskInterface::default();
         let mut writer2 = TestAtomWriter::default();
         let result = manager.run_task(task.clone(), &mut task_interface2, &mut writer2, mock_poll);
 
         assert!(result.is_err());
-        // Assert that the second task did NOT acquire a guard
-        assert_eq!(count.load(Ordering::SeqCst), 1);
 
         // Assert that TaskConflict atom was reported
         let written = &writer2.written;
@@ -787,46 +743,6 @@ mod tests {
 
         tx.send(()).unwrap();
         handle.join().unwrap();
-
-        // Assert that the guard was released
-        assert_eq!(count.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn manager_lifecycle_guard() {
-        let manager = std::sync::Arc::new(TaskManager::new());
-        let mut task = create_test_task();
-        task.bpf_maps.insert(crate::bpf_types::BpfMap::BinderOutputBuf);
-
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut task_interface =
-            TestTaskInterface { guard_count: count.clone(), ..Default::default() };
-
-        let (started_tx, started_rx) = mpsc::channel();
-        let (tx, rx) = mpsc::channel();
-        let rx = Mutex::new(rx);
-        let poll_fn =
-            move |_map: BpfMap, _task: &ResolvedTask, _duration: Duration| -> Result<()> {
-                let _ = started_tx.send(());
-                rx.lock().unwrap().recv().unwrap();
-                Ok(())
-            };
-
-        let manager_clone = manager.clone();
-        let task_clone = task.clone();
-        let handle = thread::spawn(move || {
-            let mut writer = TestAtomWriter::default();
-            manager_clone.run_task(task_clone, &mut task_interface, &mut writer, poll_fn).unwrap();
-        });
-
-        started_rx.recv().unwrap();
-
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-
-        tx.send(()).unwrap();
-        handle.join().unwrap();
-
-        assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 
     #[test]
