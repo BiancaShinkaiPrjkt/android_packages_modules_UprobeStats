@@ -198,7 +198,7 @@ fn associate_events(
             (
                 Some(AccessibilityRuntimePermissionGrant {
                     timestamp: permission_grant_timestamp,
-                    ref mut preceding_a11y_calls,
+                    preceding_a11y_calls,
                     ..
                 }),
                 Event { timestamp, variant: EventType::A11y(uid), .. },
