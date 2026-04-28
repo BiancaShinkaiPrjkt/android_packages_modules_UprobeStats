@@ -62,3 +62,10 @@ bpf {
     include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
     sub_dir: "uprobestats",
 }
+
+bpf {
+    name: "NfcTransceive.o",
+    srcs: ["NfcTransceive.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}

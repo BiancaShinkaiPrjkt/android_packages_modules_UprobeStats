@@ -56,6 +56,7 @@ apex {
         "Binder.o",
         "Accessibility.o",
         "KeepAlive.o",
+        "NfcTransceive.o",
     ] + select(product_variable("debuggable"), {
         true: [
             "ArtTest.o",
