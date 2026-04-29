@@ -72,6 +72,17 @@ impl<M: BpfMap> BpfMapAccessor<M> {
         // SAFETY: safe by the constraints guaranteed by the implementor of `BpfMap`.
         unsafe { bpf_map_delete_elem::<M::CKey>(self.handle, M::to_c_key(key)) }
     }
+
+    /// Drains all entries from the map.
+    pub fn drain(&self) -> Result<()> {
+        while let Some(key) = self.get_first_key()? {
+            let deleted = self.delete(&key)?;
+            if !deleted {
+                anyhow::bail!("Failed to delete key");
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<M> Drop for BpfMapAccessor<M> {

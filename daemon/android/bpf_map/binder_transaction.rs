@@ -1,11 +1,6 @@
 //! Abstraction for userspace to access the BPF map that stores binder transaction filters.
-use super::BpfMapAccessor;
-use anyhow::{bail, Result};
-use log::trace;
-use std::{
-    ffi::{c_char, c_ulong},
-    ops::Deref,
-};
+
+use std::ffi::{c_char, c_ulong};
 use uprobestats_bpf_bindgen::{BinderCodesBpfMapValue, BinderInterfaceBpfMapKey};
 use uprobestats_core::{bpf_map::BpfMap, string::bytes_as_str};
 use zerocopy::transmute_ref;
@@ -15,36 +10,6 @@ use zerocopy::transmute_ref;
 /// This is a zero-sized type used to implement `BpfMap` for this specific map.
 #[derive(Default)]
 pub struct BinderInterfaceBpfMap {}
-
-/// A specialized accessor for the BinderInterfaceBpfMap with a `drain` method to remove all keys.
-pub struct BinderInterfaceMapAccessor(BpfMapAccessor<BinderInterfaceBpfMap>);
-
-impl BinderInterfaceMapAccessor {
-    /// Creates a new accessor for the binder interface map.
-    pub fn new() -> Result<Self> {
-        Ok(Self(BpfMapAccessor::new()?))
-    }
-
-    /// Drains all entries from the map.
-    pub fn drain(&self) -> Result<()> {
-        while let Some(key) = self.get_first_key()? {
-            let deleted = self.delete(&key)?;
-            if !deleted {
-                bail!("Failed to delete key {}", key);
-            }
-            trace!("deleted {key} from binder interface bpf map");
-        }
-        Ok(())
-    }
-}
-
-impl Deref for BinderInterfaceMapAccessor {
-    type Target = BpfMapAccessor<BinderInterfaceBpfMap>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
 
 // SAFETY:
 // - `BinderInterfaceBpfMap` is a struct defined in the given `MAP_PATH`.

@@ -1,8 +1,11 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
 use crate::{
-    bpf_handler::poll_registry, bpf_map::binder_transaction::BinderInterfaceMapAccessor,
-    is_user_build, offsets::OffsetResolverImpl, process::ProcessResolverImpl,
+    bpf_handler::poll_registry,
+    bpf_map::{binder_transaction::BinderInterfaceBpfMap, BpfMapAccessor},
+    is_user_build,
+    offsets::OffsetResolverImpl,
+    process::ProcessResolverImpl,
 };
 use anyhow::Result;
 use std::ffi::c_ulong;
@@ -17,7 +20,7 @@ use uprobestats_core::task::{TaskInterface, TaskManager};
 struct AndroidTaskInterface;
 impl TaskInterface for AndroidTaskInterface {
     type Fd = OwnedFd;
-    type BinderFilterMap = BinderInterfaceMapAccessor;
+    type BinderFilterMap = BpfMapAccessor<BinderInterfaceBpfMap>;
 
     fn attach_uprobe(
         &mut self,
@@ -34,7 +37,7 @@ impl TaskInterface for AndroidTaskInterface {
     }
 
     fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap> {
-        BinderInterfaceMapAccessor::new()
+        BpfMapAccessor::new()
     }
 
     fn add_binder_filter(
