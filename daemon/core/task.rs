@@ -140,6 +140,19 @@ pub fn execute<T, W>(
     T: TaskInterface,
     W: AtomWriter<CodegenAtom>,
 {
+    // Drain default Binder map on startup to prevent stale data.
+    if let Err(e) = task_interface
+        .create_binder_filter_map()
+        .and_then(|map| task_interface.drain_binder_filter_map(&map))
+    {
+        writer.write(
+            InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskExecutionFailed, task.id)
+                .build(),
+        );
+        error!("Failed to clear Binder Interface map on startup: {:?}", e);
+        return;
+    }
+
     match setup_binder_filters(task, task_interface) {
         Ok(map) => {
             if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
@@ -389,7 +402,11 @@ mod tests {
     struct TestTaskInterface {
         should_fail_attach: bool,
         should_fail_add_binder_filter: bool,
-        should_fail_drain_binder_filter_map: bool,
+        // Counter representing how many times the drain operation should succeed
+        // before failing. Default is None, which means it always succeeds.
+        // We need this to allow the startup drain check to succeed in test
+        // binder_filter_cleanup_failure_reports_error, and fail only on later cleanup calls.
+        drain_binder_filter_map_successes: Option<usize>,
         should_fail_discard_ring_buffer: bool,
         mock_map_content: HashMap<String, Vec<c_ulong>>,
     }
@@ -437,8 +454,12 @@ mod tests {
         }
 
         fn drain_binder_filter_map(&mut self, _map: &Self::BinderFilterMap) -> Result<()> {
-            if self.should_fail_drain_binder_filter_map {
-                return Err(anyhow!("drain_binder_filter_map error"));
+            if let Some(successes) = &mut self.drain_binder_filter_map_successes {
+                if *successes > 0 {
+                    *successes -= 1;
+                } else {
+                    return Err(anyhow!("drain_binder_filter_map error"));
+                }
             }
             self.mock_map_content.clear();
             Ok(())
@@ -548,7 +569,7 @@ mod tests {
             .insert("foo".to_string(), interface_config);
 
         let mut task_interface =
-            TestTaskInterface { should_fail_drain_binder_filter_map: true, ..Default::default() };
+            TestTaskInterface { drain_binder_filter_map_successes: Some(1), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
@@ -560,6 +581,25 @@ mod tests {
                 assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterCleanupFailed);
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[1]),
+        }
+    }
+
+    #[test]
+    fn drain_internal_map_startup_failure_reports_error() {
+        let task = create_test_task();
+        let mut task_interface =
+            TestTaskInterface { drain_binder_filter_map_successes: Some(0), ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
     }
 
