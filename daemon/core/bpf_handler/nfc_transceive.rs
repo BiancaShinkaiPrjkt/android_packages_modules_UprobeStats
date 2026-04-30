@@ -164,13 +164,8 @@ mod tests {
         let mut payload = [0u8; K_MAX_NFC_TRANSCEIVE_PAYLOAD_LEN as usize];
         payload[..apdu.len()].copy_from_slice(&apdu);
 
-        let item = NfcTransceiveData {
-            calling_uid: 10001,
-            native_handle: 1,
-            raw: false,
-            payload_len: apdu.len() as u32,
-            payload,
-        };
+        let item =
+            NfcTransceiveData { calling_uid: 10001, payload_len: apdu.len() as u32, payload };
 
         let task = ResolvedTask {
             id: 1,

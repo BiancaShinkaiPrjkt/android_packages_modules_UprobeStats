@@ -68,16 +68,17 @@ DEFINE_BPF_PROG("uprobe/nfc_transceive", AID_UPROBESTATS, AID_UPROBESTATS,
   int *uid_ptr = bpf_tid_to_uid_lookup_elem(&tid);
   if (uid_ptr == NULL)
     return 0;
+  // Delete the entry immediately, since any new call to transceive will
+  // re-add an entry for this tid, and we don't want to retain some old entry
+  // in case something goes wrong after this point.
+  bpf_tid_to_uid_delete_elem(&tid);
 
-  struct NfcTransceiveData *output = bpf_nfc_output_buf_reserve();
+  struct NfcTransceiveData* output = bpf_nfc_output_buf_reserve();
   if (output == NULL) {
-    bpf_tid_to_uid_delete_elem(&tid);
     return 1;
   }
 
   output->calling_uid = *uid_ptr;
-  output->native_handle = ctx->regs[2];
-  output->raw = ctx->regs[4];
 
   // byte[] data is the 2nd argument (regs[3])
   uint8_t *data_array_ptr = (uint8_t *)ctx->regs[3];
@@ -95,7 +96,6 @@ DEFINE_BPF_PROG("uprobe/nfc_transceive", AID_UPROBESTATS, AID_UPROBESTATS,
   }
 
   bpf_nfc_output_buf_submit(output);
-  bpf_tid_to_uid_delete_elem(&tid);
 
   return 0;
 }

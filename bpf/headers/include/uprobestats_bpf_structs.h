@@ -171,8 +171,6 @@ struct KeepAliveEvent {
 #define K_MAX_NFC_TRANSCEIVE_PAYLOAD_LEN 256
 struct NfcTransceiveData {
   int calling_uid;
-  int native_handle;
-  bool raw;
   uint32_t payload_len;
   uint8_t payload[K_MAX_NFC_TRANSCEIVE_PAYLOAD_LEN];
 };
