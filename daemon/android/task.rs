@@ -1,5 +1,6 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
+use crate::bpf_map::nfc_transceive::NfcTransceiveTidToUidBpfMap;
 use crate::{
     bpf_handler::poll_registry,
     bpf_map::{binder_transaction::BinderInterfaceBpfMap, BpfMapAccessor},
@@ -7,13 +8,14 @@ use crate::{
     offsets::OffsetResolverImpl,
     process::ProcessResolverImpl,
 };
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::ffi::c_ulong;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
 use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
+use uprobestats_core::bpf_types::InternalBpfMap;
 use uprobestats_core::config_resolver::{self, ConfigError, ResolvedTask};
 use uprobestats_core::task::{TaskInterface, TaskManager};
 
@@ -52,8 +54,19 @@ impl TaskInterface for AndroidTaskInterface {
         Ok(())
     }
 
-    fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()> {
-        map.drain()
+    fn drain_internal_map(&mut self, map: InternalBpfMap) -> Result<()> {
+        match map {
+            InternalBpfMap::BinderInterfaces => {
+                let accessor = BpfMapAccessor::<BinderInterfaceBpfMap>::new()?;
+                accessor.drain()?;
+            }
+            InternalBpfMap::NfcTransceiveTidToUid => {
+                let accessor = BpfMapAccessor::<NfcTransceiveTidToUidBpfMap>::new()?;
+                accessor.drain()?;
+            }
+            _ => bail!("Unsupported internal map: {:?}", map),
+        }
+        Ok(())
     }
 }
 

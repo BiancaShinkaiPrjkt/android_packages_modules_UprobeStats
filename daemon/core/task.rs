@@ -1,6 +1,6 @@
 //! Task management core functionality
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
-use crate::bpf_types::BpfMap;
+use crate::bpf_types::{BpfMap, InternalBpfMap};
 use crate::config_resolver::{InterfaceConfig, ResolvedTask};
 use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
 use anyhow::{anyhow, bail, Result};
@@ -42,8 +42,8 @@ pub trait TaskInterface {
         method_ids: &[c_ulong],
     ) -> Result<()>;
 
-    /// Drains the map.
-    fn drain_binder_filter_map(&mut self, map: &Self::BinderFilterMap) -> Result<()>;
+    /// Drains the specified internal BPF map by its enum type.
+    fn drain_internal_map(&mut self, map: InternalBpfMap) -> Result<()>;
 }
 
 /// Tracks actively polled BPF maps and detects conflicts between tasks.
@@ -140,21 +140,27 @@ pub fn execute<T, W>(
     T: TaskInterface,
     W: AtomWriter<CodegenAtom>,
 {
-    // Drain default Binder map on startup to prevent stale data.
-    if let Err(e) = task_interface
-        .create_binder_filter_map()
-        .and_then(|map| task_interface.drain_binder_filter_map(&map))
-    {
+    // Drain internal maps on startup to prevent stale data.
+    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
         writer.write(
             InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskExecutionFailed, task.id)
                 .build(),
         );
-        error!("Failed to clear Binder Interface map on startup: {:?}", e);
+        error!("Failed to clear Binder map on startup: {:?}", e);
+        return;
+    }
+
+    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::NfcTransceiveTidToUid) {
+        writer.write(
+            InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskExecutionFailed, task.id)
+                .build(),
+        );
+        error!("Failed to clear NFC map on startup: {:?}", e);
         return;
     }
 
     match setup_binder_filters(task, task_interface) {
-        Ok(map) => {
+        Ok(()) => {
             if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
                 let (error_type, failure_point, bpf_program, bpf_map) =
                     match e.downcast_ref::<UprobeStatsError>() {
@@ -193,7 +199,7 @@ pub fn execute<T, W>(
                 });
                 error!("task execution failed: {e:?}");
             }
-            cleanup_binder_transaction_filters(task_interface, map, task.id, writer);
+            cleanup_binder_transaction_filters(task_interface, task, writer);
         }
         Err(e) => {
             writer.write(
@@ -219,7 +225,7 @@ pub fn execute<T, W>(
 fn setup_binder_filters<T: TaskInterface>(
     task: &ResolvedTask,
     task_interface: &mut T,
-) -> Result<Option<T::BinderFilterMap>> {
+) -> Result<()> {
     let mut maybe_map = None;
     for probe in &task.resolved_probes {
         if !probe.binder_transaction_filters.is_empty() {
@@ -236,14 +242,14 @@ fn setup_binder_filters<T: TaskInterface>(
                 map,
             )
             .map_err(|e| {
-                match task_interface.drain_binder_filter_map(map) {
+                match task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
                     Ok(()) => anyhow!("Failed to write binder transaction filter to bpf map: {}", e),
                     Err(drain_err) => anyhow!("Failed to write *and* drain binder interface bpf map. write error: {}, drain error: {}", e, drain_err),
                 }
             })?;
         }
     }
-    Ok(maybe_map)
+    Ok(())
 }
 
 fn write_binder_transaction_filter_to_bpf_map<T: TaskInterface>(
@@ -267,18 +273,18 @@ fn write_binder_transaction_filter_to_bpf_map<T: TaskInterface>(
 /// This step must not fail, as the following cleanup steps are always required.
 fn cleanup_binder_transaction_filters<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
     task_interface: &mut T,
-    binder_filter_map: Option<T::BinderFilterMap>,
-    task_id: i64,
+    task: &ResolvedTask,
     writer: &mut W,
 ) {
-    let Some(map) = binder_filter_map else {
+    if task.resolved_probes.iter().all(|p| p.binder_transaction_filters.is_empty()) {
         return;
-    };
-    if let Err(e) = task_interface.drain_binder_filter_map(&map) {
+    }
+
+    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
         writer.write(
             InternalErrorBuilder::new(
                 UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
-                task_id,
+                task.id,
             )
             .build(),
         );
@@ -409,11 +415,28 @@ mod tests {
         drain_binder_filter_map_successes: Option<usize>,
         should_fail_discard_ring_buffer: bool,
         mock_map_content: HashMap<String, Vec<c_ulong>>,
+        drained_maps: Vec<InternalBpfMap>,
     }
 
     impl TaskInterface for TestTaskInterface {
         type Fd = i32;
         type BinderFilterMap = ();
+
+        fn drain_internal_map(&mut self, map: InternalBpfMap) -> Result<()> {
+            let is_binder = map == InternalBpfMap::BinderInterfaces;
+            self.drained_maps.push(map);
+            if let Some(successes) = &mut self.drain_binder_filter_map_successes {
+                if *successes > 0 {
+                    *successes -= 1;
+                } else {
+                    return Err(anyhow!("drain_internal_map error"));
+                }
+            }
+            if is_binder {
+                self.mock_map_content.clear();
+            }
+            Ok(())
+        }
 
         fn attach_uprobe(
             &mut self,
@@ -452,18 +475,6 @@ mod tests {
             self.mock_map_content.insert(interface.to_string(), method_ids.to_vec());
             Ok(())
         }
-
-        fn drain_binder_filter_map(&mut self, _map: &Self::BinderFilterMap) -> Result<()> {
-            if let Some(successes) = &mut self.drain_binder_filter_map_successes {
-                if *successes > 0 {
-                    *successes -= 1;
-                } else {
-                    return Err(anyhow!("drain_binder_filter_map error"));
-                }
-            }
-            self.mock_map_content.clear();
-            Ok(())
-        }
     }
 
     fn create_test_task() -> ResolvedTask {
@@ -488,6 +499,20 @@ mod tests {
 
     fn mock_poll(_map: BpfMap, _task: &ResolvedTask, _duration: Duration) -> Result<()> {
         Ok(())
+    }
+
+    #[test]
+    fn drain_internal_map_called_on_startup() {
+        let task = create_test_task();
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        assert_eq!(
+            task_interface.drained_maps,
+            vec![InternalBpfMap::BinderInterfaces, InternalBpfMap::NfcTransceiveTidToUid]
+        );
     }
 
     #[test]
@@ -569,7 +594,7 @@ mod tests {
             .insert("foo".to_string(), interface_config);
 
         let mut task_interface =
-            TestTaskInterface { drain_binder_filter_map_successes: Some(1), ..Default::default() };
+            TestTaskInterface { drain_binder_filter_map_successes: Some(2), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
@@ -589,6 +614,25 @@ mod tests {
         let task = create_test_task();
         let mut task_interface =
             TestTaskInterface { drain_binder_filter_map_successes: Some(0), ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn drain_internal_map_startup_second_failure_reports_error() {
+        let task = create_test_task();
+        let mut task_interface =
+            TestTaskInterface { drain_binder_filter_map_successes: Some(1), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);

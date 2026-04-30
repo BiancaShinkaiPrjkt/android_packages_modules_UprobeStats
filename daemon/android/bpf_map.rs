@@ -9,6 +9,7 @@ use uprobestats_bpf_bindgen::BpfMapHandle;
 use uprobestats_core::bpf_map::BpfMap;
 
 pub mod binder_transaction;
+pub mod nfc_transceive;
 
 /// Provides safe access to a BPF map.
 ///

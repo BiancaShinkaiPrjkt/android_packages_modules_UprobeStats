@@ -363,6 +363,7 @@ impl InternalBpfProgram {
 }
 
 /// An enumeration of BPF maps that used internally by the uprobestats daemon, and are not valid in configuration.
+#[derive(Debug, PartialEq, Eq)]
 pub enum InternalBpfMap {
     /// Internal bookkeeping map for the binder transaction handler
     BinderInterfaces,
