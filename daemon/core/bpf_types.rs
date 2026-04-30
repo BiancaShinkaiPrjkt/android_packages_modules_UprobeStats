@@ -35,6 +35,8 @@ bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_detail);
 bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_timestamp);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_acquire_wake_lock_internal);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_release_wake_lock_internal);
+bpf_sysfs_file!(prog_NfcTransceive_uprobe_binder_exec_transact_internal);
+bpf_sysfs_file!(prog_NfcTransceive_uprobe_nfc_transceive);
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_set_uid_temp_allowlist_state);
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_update_device_idle_temp_allowlist);
 
@@ -50,6 +52,7 @@ bpf_sysfs_file!(map_DisruptiveApp_ComponentEnabledSetting_output_buf);
 bpf_sysfs_file!(map_GenericInstrumentation_call_detail_buf);
 bpf_sysfs_file!(map_GenericInstrumentation_call_timestamp_buf);
 bpf_sysfs_file!(map_KeepAlive_output_buf);
+bpf_sysfs_file!(map_NfcTransceive_nfc_output_buf);
 bpf_sysfs_file!(map_ProcessManagement_output_buf);
 bpf_sysfs_file!(map_ProcessManagement_update_device_idle_temp_allowlist_records);
 
@@ -58,6 +61,7 @@ bpf_sysfs_file!(prog_ProcessManagement_uprobe_make_active, internal);
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_on_process_active, internal);
 
 bpf_sysfs_file!(map_Binder_interfaces, internal);
+bpf_sysfs_file!(map_NfcTransceive_tid_to_uid, internal);
 bpf_sysfs_file!(map_ProcessManagement_process_change_output_buf, internal);
 
 /// An enumeration of all BPF programs known to the uprobestats daemon, that it will accept from configuration.
@@ -102,6 +106,11 @@ pub enum BpfProgram {
     KeepAliveAcquireWakeLockInternal,
     /// Tracks when a wake lock is released.
     KeepAliveReleaseWakeLockInternal,
+    /// NfcTransceive.c
+    /// Tracks NFC transceive calls.
+    NfcTransceive,
+    /// Tracks binder exec transact internal calls for NFC.
+    NfcTransceiveBinderExecTransactInternal,
     /// ProcessManagement.c
     /// Tracks setting UID temp allowlist state.
     ProcessManagementSetUidTempAllowlistState,
@@ -153,6 +162,10 @@ impl BpfProgram {
             }
             Self::KeepAliveReleaseWakeLockInternal => {
                 PROG_KEEP_ALIVE_UPROBE_RELEASE_WAKE_LOCK_INTERNAL_PATH
+            }
+            Self::NfcTransceive => PROG_NFC_TRANSCEIVE_UPROBE_NFC_TRANSCEIVE_PATH,
+            Self::NfcTransceiveBinderExecTransactInternal => {
+                PROG_NFC_TRANSCEIVE_UPROBE_BINDER_EXEC_TRANSACT_INTERNAL_PATH
             }
             Self::ProcessManagementSetUidTempAllowlistState => {
                 PROG_PROCESS_MANAGEMENT_UPROBE_SET_UID_TEMP_ALLOWLIST_STATE_PATH
@@ -211,6 +224,10 @@ impl BpfProgram {
             PROG_KEEP_ALIVE_UPROBE_RELEASE_WAKE_LOCK_INTERNAL_FILENAME => {
                 Self::KeepAliveReleaseWakeLockInternal
             }
+            PROG_NFC_TRANSCEIVE_UPROBE_NFC_TRANSCEIVE_FILENAME => Self::NfcTransceive,
+            PROG_NFC_TRANSCEIVE_UPROBE_BINDER_EXEC_TRANSACT_INTERNAL_FILENAME => {
+                Self::NfcTransceiveBinderExecTransactInternal
+            }
             PROG_PROCESS_MANAGEMENT_UPROBE_SET_UID_TEMP_ALLOWLIST_STATE_FILENAME => {
                 Self::ProcessManagementSetUidTempAllowlistState
             }
@@ -247,6 +264,8 @@ pub enum BpfMap {
     GenericInstrumentationCallTimestampBuf,
     /// Ring buffer for wake lock events.
     KeepAliveOutputBuf,
+    /// Ring buffer for NFC transceive events.
+    NfcTransceiveOutputBuf,
     /// Ring buffer for process management events.
     ProcessManagementOutputBuf,
     /// Ring buffer for device idle allowlist update events.
@@ -277,6 +296,7 @@ impl BpfMap {
                 MAP_GENERIC_INSTRUMENTATION_CALL_TIMESTAMP_BUF_PATH
             }
             Self::KeepAliveOutputBuf => MAP_KEEP_ALIVE_OUTPUT_BUF_PATH,
+            Self::NfcTransceiveOutputBuf => MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_PATH,
             Self::ProcessManagementOutputBuf => MAP_PROCESS_MANAGEMENT_OUTPUT_BUF_PATH,
             Self::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
                 MAP_PROCESS_MANAGEMENT_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_RECORDS_PATH
@@ -307,6 +327,7 @@ impl BpfMap {
                 Self::GenericInstrumentationCallTimestampBuf
             }
             MAP_KEEP_ALIVE_OUTPUT_BUF_FILENAME => Self::KeepAliveOutputBuf,
+            MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_FILENAME => Self::NfcTransceiveOutputBuf,
             MAP_PROCESS_MANAGEMENT_OUTPUT_BUF_FILENAME => Self::ProcessManagementOutputBuf,
             MAP_PROCESS_MANAGEMENT_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_RECORDS_FILENAME => {
                 Self::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
@@ -345,6 +366,8 @@ impl InternalBpfProgram {
 pub enum InternalBpfMap {
     /// Internal bookkeeping map for the binder transaction handler
     BinderInterfaces,
+    /// Internal bookkeeping map for the NFC handler
+    NfcTransceiveTidToUid,
     /// Internal bookkeeping map for the process management handler
     ProcessManagementProcessChangeOutputBuf,
 }
@@ -354,6 +377,7 @@ impl InternalBpfMap {
     pub fn path(&self) -> &'static str {
         match self {
             Self::BinderInterfaces => INTERNAL_MAP_BINDER_INTERFACES_PATH,
+            Self::NfcTransceiveTidToUid => INTERNAL_MAP_NFC_TRANSCEIVE_TID_TO_UID_PATH,
             Self::ProcessManagementProcessChangeOutputBuf => {
                 INTERNAL_MAP_PROCESS_MANAGEMENT_PROCESS_CHANGE_OUTPUT_BUF_PATH
             }

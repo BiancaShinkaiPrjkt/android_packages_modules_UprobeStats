@@ -62,6 +62,10 @@ pub enum FieldAnnotation {
 #[allow(missing_docs)]
 #[derive(Debug, PartialEq, Clone)]
 pub enum CodegenAtom {
+    NfcTransceiveSelectAidReported {
+        uid: i32,
+        aid: String,
+    },
     SetComponentEnabledSettingReported {
         package_name: String,
         class_name: String,

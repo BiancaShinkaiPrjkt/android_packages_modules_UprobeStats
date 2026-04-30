@@ -4,8 +4,9 @@ use statslog_uprobestats::{
     android_graphics_bitmap_allocated, android_graphics_bitmap_allocation_snapshot,
     android_graphics_bitmap_scaled, bind_service_locked_with_bal_flags_reported,
     bind_service_locked_with_bal_flags_uids_reported, disabled_launcher_activity_uids_reported,
-    set_component_enabled_setting_reported, suspicious_wakelock_behavior_reported,
-    uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled, uprobe_stats_internal_error,
+    nfc_transceive_select_aid_reported, set_component_enabled_setting_reported,
+    suspicious_wakelock_behavior_reported, uprobe_stats_bpf_attached, uprobe_stats_bpf_map_polled,
+    uprobe_stats_internal_error,
     uprobe_stats_internal_error::{BpfProgram as InternalErrorBpfProgram, MapPath},
     uprobe_stats_invocation,
 };
@@ -54,6 +55,10 @@ fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::Bpf
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist => {
             UprobeStatsBpfProgramUnspecified
         }
+        BpfProgram::NfcTransceive => ProgNfcTransceive,
+        BpfProgram::NfcTransceiveBinderExecTransactInternal => {
+            ProgNfcTransceiveBinderExecTransactInternal
+        }
         #[cfg(feature = "art-test")]
         BpfProgram::ArtTestStartActivityAsUser
         | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
@@ -86,6 +91,7 @@ fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
             UprobeStatsBpfMapPathUnspecified
         }
+        BpfMap::NfcTransceiveOutputBuf => BpfMapPathNfcTransceiveOutputBuf,
         #[cfg(feature = "art-test")]
         BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
             UprobeStatsBpfMapPathUnspecified
@@ -132,6 +138,10 @@ fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram 
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist => {
             UprobeStatsBpfProgramUnspecified
         }
+        BpfProgram::NfcTransceive => ProgNfcTransceive,
+        BpfProgram::NfcTransceiveBinderExecTransactInternal => {
+            ProgNfcTransceiveBinderExecTransactInternal
+        }
         #[cfg(feature = "art-test")]
         BpfProgram::ArtTestStartActivityAsUser
         | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
@@ -164,6 +174,7 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
             UprobeStatsBpfMapPathUnspecified
         }
+        BpfMap::NfcTransceiveOutputBuf => BpfMapPathNfcTransceiveOutputBuf,
         #[cfg(feature = "art-test")]
         BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
             UprobeStatsBpfMapPathUnspecified
@@ -177,6 +188,9 @@ pub struct CodegenAtomWriter {}
 impl AtomWriter<CodegenAtom> for CodegenAtomWriter {
     fn write(&mut self, atom: CodegenAtom) {
         if let Err(e) = match atom {
+            CodegenAtom::NfcTransceiveSelectAidReported { uid, aid } => {
+                nfc_transceive_select_aid_reported::stats_write(uid, &aid)
+            }
             CodegenAtom::SetComponentEnabledSettingReported {
                 package_name,
                 class_name,

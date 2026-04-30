@@ -28,6 +28,7 @@ use uprobestats_core::{
         binder_transaction::BinderTransactionHandler,
         disruptive_app::{BindServiceLockedHandler, ComponentEnabledSettingHandler},
         keepalive::KeepAliveHandler,
+        nfc_transceive::NfcTransceiveHandler,
         Handler, HandlerRegistry,
     },
     config_resolver::ResolvedTask,
@@ -94,6 +95,9 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
     register_handler::<CallResultHandler<AStatsEventWriter>>(&mut map);
     register_handler::<SetUidTempAllowlistStateRecordHandler<AStatsEventWriter>>(&mut map);
     register_handler::<UpdateDeviceIdleTempAllowlistRecordHandler<AStatsEventWriter>>(&mut map);
+    if uprobestats_flags_rust::nfc_transceive() {
+        register_handler::<NfcTransceiveHandler<CodegenAtomWriter>>(&mut map);
+    }
     if uprobestats_mainline_flags_rust::enable_binder_transaction() {
         register_handler::<
             BinderTransactionHandler<AStatsEventWriter, DefaultUprobeStatsBridgeService>,

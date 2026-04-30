@@ -422,6 +422,9 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         | BpfProgram::KeepAliveReleaseWakeLockInternal => {
             uprobestats_flags_rust::keepalive_wakelock_abuse()
         }
+        BpfProgram::NfcTransceive | BpfProgram::NfcTransceiveBinderExecTransactInternal => {
+            uprobestats_flags_rust::nfc_transceive()
+        }
         BpfProgram::ProcessManagementSetUidTempAllowlistState
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist
         | BpfProgram::GenericInstrumentationCallDetail
@@ -446,6 +449,7 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
         BpfMap::BinderOutputBuf => uprobestats_mainline_flags_rust::enable_binder_transaction(),
         BpfMap::AccessibilityOutputBuf => uprobestats_flags_rust::a11y_runtime_permission(),
         BpfMap::KeepAliveOutputBuf => uprobestats_flags_rust::keepalive_wakelock_abuse(),
+        BpfMap::NfcTransceiveOutputBuf => uprobestats_flags_rust::nfc_transceive(),
         BpfMap::ProcessManagementOutputBuf
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
         | BpfMap::GenericInstrumentationCallDetailBuf

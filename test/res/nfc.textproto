@@ -1,0 +1,21 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+  task_id: 123
+  probe_configs {
+    bpf_name: "prog_NfcTransceive_uprobe_binder_exec_transact_internal"
+    fully_qualified_class_name: "android.os.Binder"
+    method_name: "execTransactInternal"
+    fully_qualified_parameters: ["int", "android.os.Parcel", "android.os.Parcel", "int", "int"]
+  }
+  probe_configs {
+    bpf_name: "prog_NfcTransceive_uprobe_nfc_transceive"
+    fully_qualified_class_name: "com.android.nfc.NfcService$TagService"
+    method_name: "transceive"
+    fully_qualified_parameters: ["int", "byte[]", "boolean"]
+  }
+  bpf_maps: "map_NfcTransceive_nfc_output_buf"
+  target_process_name: "com.google.android.nfc"
+  duration_seconds: 60
+}

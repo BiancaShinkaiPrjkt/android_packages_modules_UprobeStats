@@ -31,6 +31,8 @@ pub mod disruptive_app;
 pub mod generic_instrumentation;
 /// KeepAlive handlers
 pub mod keepalive;
+/// Nfc transceive handlers
+pub mod nfc_transceive;
 /// Process management handlers
 pub mod process_management;
 
