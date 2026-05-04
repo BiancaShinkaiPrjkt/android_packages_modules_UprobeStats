@@ -432,11 +432,10 @@ mod test {
                 if event.payloadId != DynamicInstrumentationPayloadIds::RuntimePermissionGrant as i32 {
                     return false;
                 }
-                let has_permission = event.payload.iter().any(|e| {
+                event.payload.iter().any(|e| {
                     e.key == "PERMISSION_NAME"
                         && matches!(&e.value, uprobestats::Value::Value::StringValue(s) if s == &permission_name)
-                });
-                has_permission
+                })
             })
             .returning(|_, _| Ok(()))
             .once();
