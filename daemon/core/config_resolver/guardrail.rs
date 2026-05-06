@@ -3,7 +3,7 @@ use crate::bpf_types::BpfProgram;
 use anyhow::{anyhow, bail, Result};
 use uprobestats_proto::config::{uprobestats_config::task::ProbeConfig, UprobestatsConfig};
 
-const ALLOWED_METHOD_PREFIXES: [&str; 7] = [
+const ALLOWED_METHOD_PREFIXES: [&str; 8] = [
     "com.android.server.am.ActivityManagerService$LocalService.updateDeviceIdleTempAllowlist",
     "com.android.server.am.CachedAppOptimizer",
     "com.android.server.am.OomAdjuster",
@@ -11,6 +11,7 @@ const ALLOWED_METHOD_PREFIXES: [&str; 7] = [
     "com.android.server.pm.PackageManagerService$IPackageManagerImpl.setComponentEnabledSetting",
     "com.android.server.am.ActiveServices.bindServiceLocked",
     "com.android.server.pm.permission.PermissionManagerService.grantRuntimePermission",
+    "com.android.nfc.NfcService$TagService.transceive",
 ];
 
 /// Checks if the given config is allowed to be instrumented on user devices.
@@ -30,8 +31,10 @@ pub fn is_allowed(
             let Some(ref bpf_program_name) = probe.bpf_name else {
                 bail!("BPF program name is empty")
             };
-            if let Ok(BpfProgram::AccessibilityDispatchGesture) =
-                BpfProgram::from_filename(bpf_program_name.as_str())
+            if let Ok(
+                BpfProgram::AccessibilityDispatchGesture
+                | BpfProgram::NfcTransceiveBinderExecTransactInternal,
+            ) = BpfProgram::from_filename(bpf_program_name.as_str())
             {
                 return Ok(true);
             }
@@ -179,6 +182,33 @@ mod tests {
 
         assert!(!is_allowed(&config, true, false).unwrap());
         assert!(!is_allowed(&config, true, true).unwrap());
+    }
+
+    #[test]
+    fn nfc_transceive_allowed() {
+        let config = setup_config(vec![setup_probe_config(
+            "com.android.nfc.NfcService$TagService",
+            "transceive",
+            vec![],
+        )]);
+
+        assert!(is_allowed(&config, true, false).unwrap());
+        assert!(is_allowed(&config, true, true).unwrap());
+    }
+
+    #[test]
+    fn nfc_transceive_binder_bpf_program_allowed() {
+        // This class is not in the allowlist, but the BPF program is.
+        let mut config = setup_config(vec![setup_probe_config(
+            "com.android.server.am.DisallowedClass",
+            "doWork",
+            vec![],
+        )]);
+        config.tasks[0].probe_configs[0].bpf_name =
+            Some("prog_NfcTransceive_uprobe_binder_exec_transact_internal".to_string());
+
+        assert!(is_allowed(&config, true, false).unwrap());
+        assert!(is_allowed(&config, true, true).unwrap());
     }
 
     fn setup_config(probe_configs: Vec<ProbeConfig>) -> UprobestatsConfig {
