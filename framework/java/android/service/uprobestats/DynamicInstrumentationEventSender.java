@@ -52,7 +52,6 @@ public class DynamicInstrumentationEventSender {
         mService = Objects.requireNonNull(service);
     }
 
-    @TestApi
     public boolean enableTestMode(@NonNull ComponentName component) {
         try {
             return mService.enableTestMode(component.getPackageName(), component.getClassName());
@@ -62,7 +61,6 @@ public class DynamicInstrumentationEventSender {
         return false;
     }
 
-    @TestApi
     public boolean disableTestMode() {
         try {
             return mService.disableTestMode();
@@ -72,7 +70,6 @@ public class DynamicInstrumentationEventSender {
         return false;
     }
 
-    @TestApi
     public boolean waitQueueFlushed() {
         try {
             return mService.waitQueueFlushed();
