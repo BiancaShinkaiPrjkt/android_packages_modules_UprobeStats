@@ -445,6 +445,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_frameworkMethod() throws Exception {
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 RESOLVE_PROCESS_FRAMEWORK_CONFIG,
                 ACTION_TRIGGER_FRAMEWORK,
