@@ -20,7 +20,7 @@ package {
 }
 
 rust_binary {
-    name: "uprobestatsbpfload_rust",
+    name: "uprobestatsbpfload",
     srcs: ["uprobestatsbpfload.rs"],
     rustlibs: [
         "libandroid_ids",
