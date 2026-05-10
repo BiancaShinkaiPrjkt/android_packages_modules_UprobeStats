@@ -28,8 +28,6 @@ import java.util.Objects;
 
 /**
  * Container for an event received from uprobestats.
- *
- * @hide
  */
 @SystemApi
 @TestApi
@@ -48,7 +46,6 @@ public final class DynamicInstrumentationEvent {
      * @param timestamp the approximate time when event was found.
      * @param payloadId the payload ID of the event.
      * @param payload the payload ID of the event.
-     * @hide
      */
     @SystemApi
     @TestApi
@@ -63,8 +60,6 @@ public final class DynamicInstrumentationEvent {
 
     /**
      * Get the UID of the process where the event was found.
-     *
-     * @hide
      */
     @SystemApi
     @TestApi
@@ -75,8 +70,6 @@ public final class DynamicInstrumentationEvent {
 
     /**
      * Get the approximate time when event was found.
-     *
-     * @hide
      */
     @SystemApi
     @TestApi
@@ -88,8 +81,6 @@ public final class DynamicInstrumentationEvent {
 
     /**
      * Get the payload ID of the event.
-     *
-     * @hide
      */
     @SystemApi
     @TestApi
@@ -100,8 +91,6 @@ public final class DynamicInstrumentationEvent {
 
     /**
      * Get the payload of the event. The contents depend on the payload ID.
-     *
-     * @hide
      */
     @SystemApi
     @TestApi

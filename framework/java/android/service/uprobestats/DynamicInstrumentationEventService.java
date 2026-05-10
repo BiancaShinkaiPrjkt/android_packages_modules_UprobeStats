@@ -43,8 +43,6 @@ import java.util.List;
  * A service that receives dynamic instrumentation events from the system.
  *
  * <p>To implement this service, extend this class and declare it in your AndroidManifest.xml.
- *
- * @hide
  * @see DynamicInstrumentationEvent
  */
 @SystemApi
@@ -101,7 +99,6 @@ public abstract class DynamicInstrumentationEventService extends Service {
      * The system calls this method when new protection log events are available.
      *
      * @param events A non-empty list of events that were detected.
-     * @hide
      */
     @SystemApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)

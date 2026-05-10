@@ -36,8 +36,6 @@ import java.util.Objects;
 
 /**
  * Utility class to sende dynamic instrumentation events.
- *
- * @hide
  */
 @SystemApi
 @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
@@ -88,7 +86,6 @@ public class DynamicInstrumentationEventSender {
      * @param diEvent the event to be send.
      * @param flush if <code>true</code> this event (and all previously queued events) should be
      *     sent immediately.
-     * @hide
      */
     @SystemApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)

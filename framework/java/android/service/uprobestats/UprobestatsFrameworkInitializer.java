@@ -26,8 +26,6 @@ import com.android.uprobestats.IUprobeStatsBridgeService;
 
 /**
  * Class for performing registration for uprobestats service.
- *
- * @hide
  */
 @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
 @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
