@@ -1,6 +1,6 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value},
-    bpf_handler::{DynamicInstrumentationPayloadIds, Handler},
+    bpf_handler::{dynamic_instrumentation_payload::DynamicInstrumentationPayload, Handler},
     bpf_types::BpfMap,
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
@@ -11,7 +11,6 @@ use log::{debug, trace};
 use std::{collections::HashMap, num::TryFromIntError, time::Duration};
 use uprobestats_bpf_structs::AccessibilityEvent;
 use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats;
-use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry;
 
 /// a11y handler
 #[derive(Default)]
@@ -231,34 +230,23 @@ impl Event {
 
 impl From<Event> for uprobestats::Event::Event {
     fn from(event: Event) -> Self {
+        let payload = match event.variant {
+            EventType::A11y(code) => DynamicInstrumentationPayload::BinderTransaction {
+                interface_name: "android.accessibilityservice.IAccessibilityServiceConnection"
+                    .to_string(),
+                code,
+            },
+            EventType::RuntimePermissionGrant(permission_name) => {
+                DynamicInstrumentationPayload::RuntimePermissionGrant { permission_name }
+            }
+        };
+        let (payload_id, payload_entries) = payload.into_wire_format();
+
         Self {
             uid: event.uid,
             timestampMs: event.timestamp.as_millis().try_into().unwrap(),
-            payloadId: match event.variant {
-                EventType::A11y(_) => DynamicInstrumentationPayloadIds::BinderTransaction as i32,
-                EventType::RuntimePermissionGrant(_) => {
-                    DynamicInstrumentationPayloadIds::RuntimePermissionGrant as i32
-                }
-            },
-            payload: match event.variant {
-                EventType::A11y(code) => vec![
-                    Entry {
-                        key: "CODE".to_string(),
-                        value: uprobestats::Value::Value::IntValue(code),
-                    },
-                    Entry {
-                        key: "INTERFACE_NAME".to_string(),
-                        value: uprobestats::Value::Value::StringValue(
-                            "android.accessibilityservice.IAccessibilityServiceConnection"
-                                .to_string(),
-                        ),
-                    },
-                ],
-                EventType::RuntimePermissionGrant(permission_name) => vec![Entry {
-                    key: "PERMISSION_NAME".to_string(),
-                    value: uprobestats::Value::Value::StringValue(permission_name),
-                }],
-            },
+            payloadId: payload_id,
+            payload: payload_entries,
         }
     }
 }
@@ -290,6 +278,7 @@ impl AccessibilityRuntimePermissionGrant {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId;
     use crate::{
         atom::test::TestAtomWriter,
         bridge_service::test::TestUprobeStatsBridgeService,
@@ -393,7 +382,7 @@ mod test {
                 if event.timestampMs != timestamp.as_millis().try_into().unwrap() {
                     return false;
                 }
-                if event.payloadId != DynamicInstrumentationPayloadIds::BinderTransaction as i32 {
+                if event.payloadId != DynamicInstrumentationPayloadId::BinderTransaction as i32 {
                     return false;
                 }
                 let has_code = event.payload.iter().any(|e| {
@@ -429,7 +418,7 @@ mod test {
                 if event.timestampMs != timestamp.as_millis().try_into().unwrap() {
                     return false;
                 }
-                if event.payloadId != DynamicInstrumentationPayloadIds::RuntimePermissionGrant as i32 {
+                if event.payloadId != DynamicInstrumentationPayloadId::RuntimePermissionGrant as i32 {
                     return false;
                 }
                 event.payload.iter().any(|e| {

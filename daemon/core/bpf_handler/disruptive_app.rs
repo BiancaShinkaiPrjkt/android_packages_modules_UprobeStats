@@ -1,6 +1,9 @@
 use crate::{
     atom::{AtomWriter, CodegenAtom},
-    bpf_handler::{get_current_timestamp_millis, DynamicInstrumentationPayloadIds, Handler},
+    bpf_handler::{
+        dynamic_instrumentation_payload::DynamicInstrumentationPayload,
+        get_current_timestamp_millis, Handler,
+    },
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
@@ -12,9 +15,7 @@ use anyhow::Result;
 use log::{debug, trace};
 use std::ffi::c_long;
 use uprobestats_bpf_structs::{BindServiceLocked, ComponentEnabledSetting};
-use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::{
-    Entry::Entry, Event::Event, Value::Value,
-};
+use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Event::Event;
 
 const COMPONENT_ENABLED_STATE_DISABLED: i32 = 2; // PackageManager#COMPONENT_ENABLED_STATE_DISABLED (all values greater than or equal to are disabled states)
 
@@ -122,28 +123,20 @@ where
         class_name: &str,
         calling_package_name: &str,
     ) -> Result<()> {
-        let service = self.bridge_service.get()?;
-        let entries = vec![
-            Entry {
-                key: "PACKAGE_NAME".to_string(),
-                value: Value::StringValue(package_name.to_string()),
-            },
-            Entry {
-                key: "CLASS_NAME".to_string(),
-                value: Value::StringValue(class_name.to_string()),
-            },
-            Entry {
-                key: "CALLING_PACKAGE_NAME".to_string(),
-                value: Value::StringValue(calling_package_name.to_string()),
-            },
-        ];
+        let (payload_id, payload) = DynamicInstrumentationPayload::DisabledLauncherActivity {
+            package_name: package_name.to_string(),
+            class_name: class_name.to_string(),
+            calling_package_name: calling_package_name.to_string(),
+        }
+        .into_wire_format();
 
+        let service = self.bridge_service.get()?;
         service.enqueueEvent(
             &Event {
                 uid: service.getUidForPackage(package_name)?,
                 timestampMs: get_current_timestamp_millis(),
-                payloadId: DynamicInstrumentationPayloadIds::DisabledLauncherActivity as i32,
-                payload: entries,
+                payloadId: payload_id,
+                payload,
             },
             false,
         )?;
@@ -274,37 +267,23 @@ where
         intent_component_name_class: &str,
         calling_package: &str,
     ) -> Result<()> {
-        let service = self.bridge_service.get()?;
-        let entries = vec![
-            Entry {
-                key: "CALLING_PACKAGE".to_string(),
-                value: Value::StringValue(calling_package.to_string()),
-            },
-            Entry {
-                key: "INTENT_PACKAGE".to_string(),
-                value: Value::StringValue(intent_package.to_string()),
-            },
-            Entry {
-                key: "INTENT_ACTION".to_string(),
-                value: Value::StringValue(intent_action.to_string()),
-            },
-            Entry {
-                key: "INTENT_COMPONENT_NAME_PACKAGE".to_string(),
-                value: Value::StringValue(intent_component_name_package.to_string()),
-            },
-            Entry {
-                key: "INTENT_COMPONENT_NAME_CLASS".to_string(),
-                value: Value::StringValue(intent_component_name_class.to_string()),
-            },
-        ];
+        let (payload_id, payload) =
+            DynamicInstrumentationPayload::BindAllowBackgroundActivityStarts {
+                calling_package: calling_package.to_string(),
+                intent_package: intent_package.to_string(),
+                intent_action: intent_action.to_string(),
+                intent_component_name_package: intent_component_name_package.to_string(),
+                intent_component_name_class: intent_component_name_class.to_string(),
+            }
+            .into_wire_format();
 
+        let service = self.bridge_service.get()?;
         service.enqueueEvent(
             &Event {
                 uid: 0,
                 timestampMs: get_current_timestamp_millis(),
-                payloadId: DynamicInstrumentationPayloadIds::BindAllowBackgroundActivityStarts
-                    as i32,
-                payload: entries,
+                payloadId: payload_id,
+                payload,
             },
             false,
         )?;
@@ -318,11 +297,13 @@ mod test {
     use super::*;
     use crate::{
         atom::{test::TestAtomWriter, CodegenAtom},
+        bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId,
         bridge_service::test::TestUprobeStatsBridgeService,
         config_resolver::{ResolvedProcess, ResolvedTask},
         device_properties::test::TestDeviceProperties,
     };
     use anyhow::Result;
+    use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Value::Value;
     use mockall::predicate::*;
     use std::collections::HashSet;
     use std::ffi::c_long;
@@ -609,7 +590,7 @@ mod test {
                     return false;
                 }
                 if event.payloadId
-                    != DynamicInstrumentationPayloadIds::DisabledLauncherActivity as i32
+                    != DynamicInstrumentationPayloadId::DisabledLauncherActivity as i32
                 {
                     return false;
                 }
@@ -652,7 +633,7 @@ mod test {
                     return false;
                 }
                 if event.payloadId
-                    != DynamicInstrumentationPayloadIds::BindAllowBackgroundActivityStarts as i32
+                    != DynamicInstrumentationPayloadId::BindAllowBackgroundActivityStarts as i32
                 {
                     return false;
                 }
