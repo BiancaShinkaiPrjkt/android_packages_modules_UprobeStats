@@ -8,8 +8,8 @@ the *binary* in question (e.g. shipping modified source code).
 
 ## Documentation
 
-- [ARCHITECTURE.md](file:///google/cog/cloud/mattgilbride/hb-docs/googleplex-android/packages/modules/UprobeStats/ARCHITECTURE.md): Deeper look into capabilities, limitations, and system design.
-- [AGENTS.md](file:///google/cog/cloud/mattgilbride/hb-docs/googleplex-android/packages/modules/UprobeStats/AGENTS.md): Instructions, fast-build commands, and test matrices for AI agents.
+- [ARCHITECTURE.md](ARCHITECTURE.md): Deeper look into capabilities, limitations, and system design.
+- [AGENTS.md](AGENTS.md): Instructions, fast-build commands, and test matrices for AI agents.
 
 ## Quick Start
 
