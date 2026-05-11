@@ -4,7 +4,8 @@ package {
 }
 
 cc_binary {
-    name: "uprobestatsbpfload",
+    name: "uprobestatsbpfload_legacy",
+    stem: "uprobestatsbpfload",
     srcs: ["UprobeStatsBpfLoad.cpp"],
 
     defaults: ["bpf_cc_defaults"],
