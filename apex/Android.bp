@@ -41,27 +41,40 @@ apex {
     name: "com.android.uprobestats",
     binaries: [
         "uprobestats",
-        "uprobestatsbpfload",
-    ],
+    ] + select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
+        true: ["uprobestatsbpfload"],
+        default: ["uprobestatsbpfload_legacy"],
+    }),
 
     prebuilts: [
         "com.android.uprobestats.init.rc",
     ],
 
-    bpfs: [
-        "BitmapAllocation.o",
-        "GenericInstrumentation.o",
-        "ProcessManagement.o",
-        "DisruptiveApp.o",
-        "Binder.o",
-        "Accessibility.o",
-        "KeepAlive.o",
-        "NfcTransceive.o",
-    ] + select(product_variable("debuggable"), {
-        true: [
+    bpfs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
+        true: [],
+        default: [
+            "BitmapAllocation.o",
+            "GenericInstrumentation.o",
+            "ProcessManagement.o",
+            "DisruptiveApp.o",
+            "Binder.o",
+            "Accessibility.o",
+            "KeepAlive.o",
+            "NfcTransceive.o",
+        ],
+    }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
+        (false, true): [
             "ArtTest.o",
         ],
-        false: [],
+        (default, default): [],
+    }),
+
+    libbpf_progs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
+        true: [],
+        default: [],
+    }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
+        (true, true): [],
+        (default, default): [],
     }),
 
     native_shared_libs: [
