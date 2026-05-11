@@ -27,6 +27,8 @@ pub mod binder_transaction;
 pub mod bitmap_allocation;
 /// Disruptive app handlers
 pub mod disruptive_app;
+/// Dynamic instrumentation payloads
+pub mod dynamic_instrumentation_payload;
 /// Generic instrumentation handlers
 pub mod generic_instrumentation;
 /// KeepAlive handlers
@@ -63,13 +65,6 @@ pub unsafe trait Handler {
 
 /// A registry of handlers for events emitted by eBPF programs.
 pub type HandlerRegistry = HashMap<BpfMap, fn(&ResolvedTask, Duration) -> Result<()>>;
-
-enum DynamicInstrumentationPayloadIds {
-    BinderTransaction = 1,
-    DisabledLauncherActivity = 2,
-    BindAllowBackgroundActivityStarts = 3,
-    RuntimePermissionGrant = 4,
-}
 
 fn get_current_timestamp_millis() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};

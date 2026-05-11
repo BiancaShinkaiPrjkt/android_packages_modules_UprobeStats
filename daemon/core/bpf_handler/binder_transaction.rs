@@ -1,6 +1,9 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value as AtomValue},
-    bpf_handler::{get_current_timestamp_millis, DynamicInstrumentationPayloadIds, Handler},
+    bpf_handler::{
+        dynamic_instrumentation_payload::DynamicInstrumentationPayload,
+        get_current_timestamp_millis, Handler,
+    },
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::{AtomConfig, EventMode, ResolvedTask},
@@ -9,9 +12,7 @@ use crate::{
 use anyhow::{bail, Result};
 use log::debug;
 use uprobestats_bpf_structs::BinderTransaction;
-use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::{
-    Entry::Entry, Event::Event, Value::Value,
-};
+use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Event::Event;
 use uprobestats_proto::config::uprobestats_config::task::binder_transaction_filter::method_config::AtomFieldPosition;
 
 /// Handler for Binder transaction events.
@@ -123,20 +124,15 @@ where
         code: i32,
         flush: bool,
     ) -> Result<()> {
+        let (payload_id, payload) = DynamicInstrumentationPayload::BinderTransaction {
+            interface_name: interface_name.to_string(),
+            code,
+        }
+        .into_wire_format();
+
         let service = self.bridge_service.get()?;
         service.enqueueEvent(
-            &Event {
-                uid,
-                timestampMs: timestamp_ms,
-                payloadId: DynamicInstrumentationPayloadIds::BinderTransaction as i32,
-                payload: vec![
-                    Entry {
-                        key: "INTERFACE_NAME".to_string(),
-                        value: Value::StringValue(interface_name.to_string()),
-                    },
-                    Entry { key: "CODE".to_string(), value: Value::IntValue(code) },
-                ],
-            },
+            &Event { uid, timestampMs: timestamp_ms, payloadId: payload_id, payload },
             flush,
         )?;
 
@@ -147,6 +143,7 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId;
     use crate::{
         atom::{test::TestAtomWriter, UnstructuredAtom, Value},
         bpf_types::BpfProgram,
@@ -235,7 +232,7 @@ mod test {
                 if event.uid != TEST_CALLING_UID {
                     return false;
                 }
-                if event.payloadId != DynamicInstrumentationPayloadIds::BinderTransaction as i32 {
+                if event.payloadId != DynamicInstrumentationPayloadId::BinderTransaction as i32 {
                     return false;
                 }
                 let has_interface = event.payload.iter().any(|e| {
