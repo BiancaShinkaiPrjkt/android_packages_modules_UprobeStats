@@ -279,7 +279,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled(FLAG_ENABLE_BINDER_TRANSACTION)
     public void binderTransaction() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
@@ -642,6 +642,14 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             mUprobeStatsTestRule.assertSelfMetricsReported(
                     bpfProgram, bpfMapPath, atom -> assertThat(atom.getEventsCount()).isEqualTo(1));
         }
+    }
+
+    private boolean isLibbpfEnabled() throws Exception {
+        // We use the presence of Binder.bpf as a proxy to determine if the device
+        // was built with RELEASE_UPROBESTATS_LIBBPF=true. This is a temporary
+        // workaround until all BPFs are migrated and the flag is removed.
+        return getDevice()
+                .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/Binder.bpf");
     }
 
     private static final class ExpectedValues {
