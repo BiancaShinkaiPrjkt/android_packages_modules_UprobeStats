@@ -31,6 +31,7 @@ __BEGIN_DECLS
 // name). Thus, we have limited test coverage on x86 (one test, at time of
 // writing). This is really unforunate, and also liable to break on future
 // kernels. We should probably prioritize migrating to libbpf sooner than later.
+#ifndef ENABLE_LIBBPF
 struct pt_regs { // really, specific to arm64, but named for the struct we
                  // should be getting from elsewhere.
   unsigned long regs[31];
@@ -43,6 +44,8 @@ struct pt_regs { // really, specific to arm64, but named for the struct we
   unsigned long macl;
   long tra;
 };
+#endif
+
 struct pt_regs_x86_supported { // used only in bpf programs that need to compile
                                // on x86 for the sake of tests.
   unsigned long regs[16];

@@ -70,7 +70,9 @@ apex {
     }),
 
     libbpf_progs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
-        true: [],
+        true: [
+            "NfcTransceive.bpf",
+        ],
         default: [],
     }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
         (true, true): [],

@@ -18,17 +18,17 @@
 
 use android_ids::AID_UPROBESTATS;
 use android_logger::AndroidLogger;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use command_fds::inherited::{init_inherited_fds, take_fd_ownership};
-use libbpf_rs::{set_print, AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel};
+use libbpf_rs::{AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel, set_print};
 use libc::{S_IRGRP, S_IRUSR, S_IRWXG, S_IRWXU, S_IWGRP, S_IWUSR};
-use log::{debug, error, info, Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
-use nix::fcntl::{fcntl, FdFlag, F_GETFD, F_SETFD};
+use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError, debug, error, info};
+use nix::fcntl::{F_GETFD, F_SETFD, FdFlag, fcntl};
 use nix::unistd::execve;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::{env, panic};
@@ -153,7 +153,7 @@ struct BpfFileDesc {
 }
 
 fn get_file_vec() -> Vec<BpfFileDesc> {
-    vec![]
+    vec![BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] }]
 }
 
 fn create_root_owned_dir() -> Result<()> {
