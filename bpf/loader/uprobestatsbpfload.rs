@@ -153,7 +153,10 @@ struct BpfFileDesc {
 }
 
 fn get_file_vec() -> Vec<BpfFileDesc> {
-    vec![BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] }]
+    vec![
+        BpfFileDesc { filename: "Binder.bpf", maps: &[], progs: &[] },
+        BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] },
+    ]
 }
 
 fn create_root_owned_dir() -> Result<()> {
