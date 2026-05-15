@@ -72,6 +72,7 @@ apex {
     libbpf_progs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
         true: [
             "Binder.bpf",
+            "GenericInstrumentation.bpf",
             "NfcTransceive.bpf",
         ],
         default: [],

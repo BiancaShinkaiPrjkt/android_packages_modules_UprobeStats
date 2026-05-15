@@ -456,6 +456,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_apkMethod() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 RESOLVE_PROCESS_CUSTOM_CONFIG,
@@ -467,6 +468,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_genericInstrumentation_primitiveArgs() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG,
@@ -478,6 +480,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_genericInstrumentation_primitiveArgsAot() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG,
@@ -489,6 +492,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_genericInstrumentation_primitiveArgs_negative() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG,
@@ -500,6 +504,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_genericInstrumentation_primitiveArgsAot_negative() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG,
@@ -592,7 +597,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             UprobeStatsBpfMapPath bpfMapPath,
             ExpectedValues expectedValues)
             throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
         getDevice().executeShellCommand("pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
 
         try (AutoCloseable a =
