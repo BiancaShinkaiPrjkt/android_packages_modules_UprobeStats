@@ -62,7 +62,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
             // Sort the events in descending order of timestamp, so that the most recent permission
             // grant is processed first. This is to ensure that the preceding a11y events
             // are associated with the correct permission grant.
-            events.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            events.sort_by_key(|b| std::cmp::Reverse(b.timestamp));
             a11y_runtime_permission_grants.extend(associate_events(events));
         }
         for AccessibilityRuntimePermissionGrant {
