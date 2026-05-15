@@ -94,6 +94,35 @@ getArgCompressedRef(struct pt_regs* ctx, unsigned int position) {
 }
 
 /**
+ * readArtStackCompressedRef - Reads a 32-bit compressed reference from the stack
+ * for ART managed frames and zero-extends it.
+ *
+ * @ctx: The pt_regs pointer passed to the BPF program.
+ * @precedingArgsFrameOffset: The byte offset within the ART managed frame,
+ *   calculated by summing the size of the Method* reference (8 bytes) and
+ *   all preceding arguments (4 bytes or 8 bytes each).
+ *
+ * Intention & Calculation Methodology:
+ *   In ART managed calling conventions, arguments that spill to the stack are
+ *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and doubles)
+ *   consume two consecutive 32-bit slots (8 bytes), while all other types consume
+ *   a single 32-bit slot (4 bytes).
+ *   (Ref: art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
+ *   specifically ManagedRuntimeCallingConvention::Next() slot management).
+ *
+ *   This helper abstracts away architecture-specific stack biases—specifically the
+ *   +8 byte return address pushed by CALL on x86_64—by taking the canonical ART frame
+ *   offset and automatically applying the necessary runtime stack bias.
+ *   (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc, specifically
+ *   X86_64ManagedRuntimeCallingConvention::CurrentParamStackOffset()).
+ */
+static __always_inline __attribute__((unused)) ptrResult
+readArtStackCompressedRef(struct pt_regs* ctx, int precedingArgsFrameOffset) {
+  return readCompressedRef((void*)PT_REGS_SP(ctx) + precedingArgsFrameOffset +
+                           getArtStackBias());
+}
+
+/**
  * readString - Copies content of Java String object into destination buffer.
  *
  * Memory layout verified in `art/runtime/mirror/string.h`:

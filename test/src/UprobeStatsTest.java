@@ -339,7 +339,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled(FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES)
     public void disruptiveAppActivity() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
