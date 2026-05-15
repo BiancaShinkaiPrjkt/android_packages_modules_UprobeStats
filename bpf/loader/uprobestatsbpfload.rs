@@ -155,6 +155,7 @@ struct BpfFileDesc {
 fn get_file_vec() -> Vec<BpfFileDesc> {
     vec![
         BpfFileDesc { filename: "Binder.bpf", maps: &[], progs: &[] },
+        BpfFileDesc { filename: "DisruptiveApp.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "GenericInstrumentation.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] },
     ]
