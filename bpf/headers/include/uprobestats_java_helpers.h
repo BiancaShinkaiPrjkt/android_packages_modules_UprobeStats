@@ -94,8 +94,8 @@ getArgCompressedRef(struct pt_regs* ctx, unsigned int position) {
 }
 
 /**
- * readArtStackCompressedRef - Reads a 32-bit compressed reference from the stack
- * for ART managed frames and zero-extends it.
+ * readArtStackCompressedRef - Reads a 32-bit compressed reference from the
+ * stack for ART managed frames and zero-extends it.
  *
  * @ctx: The pt_regs pointer passed to the BPF program.
  * @precedingArgsFrameOffset: The byte offset within the ART managed frame,
@@ -104,16 +104,17 @@ getArgCompressedRef(struct pt_regs* ctx, unsigned int position) {
  *
  * Intention & Calculation Methodology:
  *   In ART managed calling conventions, arguments that spill to the stack are
- *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and doubles)
- *   consume two consecutive 32-bit slots (8 bytes), while all other types consume
- *   a single 32-bit slot (4 bytes).
- *   (Ref: art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
+ *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and
+ *   doubles) consume two consecutive 32-bit slots (8 bytes), while all other
+ *   types consume a single 32-bit slot (4 bytes). (Ref:
+ *   art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
  *   specifically ManagedRuntimeCallingConvention::Next() slot management).
  *
- *   This helper abstracts away architecture-specific stack biases—specifically the
- *   +8 byte return address pushed by CALL on x86_64—by taking the canonical ART frame
- *   offset and automatically applying the necessary runtime stack bias.
- *   (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc, specifically
+ *   This helper abstracts away architecture-specific stack biases—specifically
+ *   the +8 byte return address pushed by CALL on x86_64—by taking the canonical
+ *   ART frame offset and automatically applying the necessary runtime stack
+ *   bias. (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc,
+ *   specifically
  *   X86_64ManagedRuntimeCallingConvention::CurrentParamStackOffset()).
  */
 static __always_inline __attribute__((unused)) ptrResult
@@ -199,4 +200,38 @@ static __always_inline __attribute__((unused)) int readByteArray(
   *outLength = readLen;
 
   return bpf_probe_read_user(dest, readLen, jarray + kJavaArrayDataOffset);
+}
+
+/**
+ * readStringFromArtStack - Fetches a string reference from the stack for ART
+ * managed frames and resolves its content into a destination buffer.
+ *
+ * @ctx: The pt_regs pointer passed to the BPF program.
+ * @maxLength: Maximum number of bytes to copy into dest.
+ * @precedingArgsFrameOffset: The byte offset within the ART managed frame,
+ *   calculated by summing the size of the Method* reference (8 bytes) and
+ *   all preceding arguments (4 bytes or 8 bytes each).
+ * @dest: Destination buffer for the string content.
+ *
+ * Intention & Calculation Methodology:
+ *   In ART managed calling conventions, arguments that spill to the stack are
+ *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and
+ * doubles) consume two consecutive 32-bit slots (8 bytes), while all other
+ * types consume a single 32-bit slot (4 bytes). (Ref:
+ * art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
+ *   specifically ManagedRuntimeCallingConvention::Next() slot management).
+ *
+ *   This helper abstracts away architecture-specific stack biases—specifically
+ * the +8 byte return address pushed by CALL on x86_64—by taking the canonical
+ * ART frame offset and automatically applying the necessary runtime stack bias.
+ *   (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc,
+ * specifically
+ *   X86_64ManagedRuntimeCallingConvention::CurrentParamStackOffset()).
+ */
+static __always_inline __attribute__((unused)) int readStringFromArtStack(
+    struct pt_regs* ctx, uint32_t maxLength, int precedingArgsFrameOffset,
+    char* dest) {
+  ptrResult res = readArtStackCompressedRef(ctx, precedingArgsFrameOffset);
+  if (res.error < 0) return res.error;
+  return readString(res.ptr, maxLength, dest);
 }

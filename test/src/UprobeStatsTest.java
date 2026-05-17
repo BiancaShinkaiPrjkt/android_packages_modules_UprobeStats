@@ -99,7 +99,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void updateDeviceIdleTempAllowlist() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 TEMP_ALLOWLIST_CONFIG,
@@ -109,7 +109,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
 
         // Set tempallowlist
-        getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.google.android.tts");
+        getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.android.shell");
+
         // See if the atom made it
         mUprobeStatsTestRule.waitForExtensionAtom(
                 FrameworkExtensionAtoms.deviceIdleTempAllowlistUpdated,

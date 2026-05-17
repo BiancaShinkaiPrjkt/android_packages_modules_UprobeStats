@@ -45,6 +45,16 @@ typedef struct {
   int error;
 } u64Result;
 
+/**
+ * Used for 32-bit primitives. Intentionally signed to match target types,
+ * which are exclusively Java signed types at time of writing, and permit
+ * direct struct population without explicit casting.
+ */
+typedef struct {
+  int32_t val;
+  int error;
+} i32Result;
+
 // Preserved for semantic address container integrity
 typedef struct {
   void* ptr;
@@ -200,21 +210,54 @@ static __always_inline int getArtStackBias() {
  *
  * Intention & Calculation Methodology:
  *   In ART managed calling conventions, arguments that spill to the stack are
- *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and doubles)
- *   consume two consecutive 32-bit slots (8 bytes), while all other types consume
- *   a single 32-bit slot (4 bytes).
- *   (Ref: art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
+ *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and
+ *   doubles) consume two consecutive 32-bit slots (8 bytes), while all other
+ *   types consume a single 32-bit slot (4 bytes). (Ref:
+ *   art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
  *   specifically ManagedRuntimeCallingConvention::Next() slot management).
  *
- *   This helper abstracts away architecture-specific stack biases—specifically the
- *   +8 byte return address pushed by CALL on x86_64—by taking the canonical ART frame
- *   offset and automatically applying the necessary runtime stack bias.
- *   (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc, specifically
+ *   This helper abstracts away architecture-specific stack biases—specifically
+ *   the +8 byte return address pushed by CALL on x86_64—by taking the canonical
+ *   ART frame offset and automatically applying the necessary runtime stack
+ *   bias. (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc,
+ *   specifically
  *   X86_64ManagedRuntimeCallingConvention::CurrentParamStackOffset()).
  */
 static __always_inline __attribute__((unused)) u64Result
 readArtStack64(struct pt_regs* ctx, int precedingArgsFrameOffset) {
   u64Result res = {.val = 0, .error = 0};
+  int offset = precedingArgsFrameOffset + getArtStackBias();
+  res.error = bpf_probe_read_user(&res.val, sizeof(res.val),
+                                  (void*)PT_REGS_SP(ctx) + offset);
+  return res;
+}
+
+/**
+ * readArtStack32 - Reads a 32-bit value from the stack for ART managed frames.
+ *
+ * @ctx: The pt_regs pointer passed to the BPF program.
+ * @precedingArgsFrameOffset: The byte offset within the ART managed frame,
+ *   calculated by summing the size of the Method* reference (8 bytes) and
+ *   all preceding arguments (4 bytes or 8 bytes each).
+ *
+ * Intention & Calculation Methodology:
+ *   In ART managed calling conventions, arguments that spill to the stack are
+ *   packed into 32-bit (4-byte) slots. 64-bit primitive types (longs and
+ *   doubles) consume two consecutive 32-bit slots (8 bytes), while all other
+ *   types consume a single 32-bit slot (4 bytes). (Ref:
+ *   art/compiler/jni/quick/calling_convention.h and calling_convention.cc,
+ *   specifically ManagedRuntimeCallingConvention::Next() slot management).
+ *
+ *   This helper abstracts away architecture-specific stack biases—specifically
+ *   the +8 byte return address pushed by CALL on x86_64—by taking the canonical
+ *   ART frame offset and automatically applying the necessary runtime stack
+ *   bias. (Ref: art/compiler/jni/quick/x86_64/calling_convention_x86_64.cc,
+ *   specifically
+ *   X86_64ManagedRuntimeCallingConvention::CurrentParamStackOffset()).
+ */
+static __always_inline __attribute__((unused)) i32Result
+readArtStack32(struct pt_regs* ctx, int precedingArgsFrameOffset) {
+  i32Result res = {.val = 0, .error = 0};
   int offset = precedingArgsFrameOffset + getArtStackBias();
   res.error = bpf_probe_read_user(&res.val, sizeof(res.val),
                                   (void*)PT_REGS_SP(ctx) + offset);
