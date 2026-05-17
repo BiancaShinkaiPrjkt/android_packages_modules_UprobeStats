@@ -39,6 +39,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
         let timestamp_ns = timestamp_ns.into();
         let variant = data.variant;
         trace!("variant={variant}, timestamp_ns={timestamp_ns}");
+
         let event: Result<Option<Event>> = if data.variant == 1 {
             handle_permission_grant_event(&mut self.bridge_service, data, timestamp_ns)
         } else if data.variant == 2 {

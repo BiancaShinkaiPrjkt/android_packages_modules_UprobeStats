@@ -246,3 +246,14 @@ static __always_inline __attribute__((unused)) uint8_t* getJitMethodStackFrame(
   if (arg.error < 0) return NULL;
   return (uint8_t*)PT_REGS_SP(ctx) + arg.val;
 }
+
+/**
+ * readStringArg - Convenience logic fetching arg from register and reading into
+ * buffer.
+ */
+static __always_inline __attribute__((unused)) int readStringArg(
+    struct pt_regs* ctx, uint32_t maxLength, int position, char* dest) {
+  ptrResult res = getArgCompressedRef(ctx, position);
+  if (res.error < 0) return res.error;
+  return readString(res.ptr, maxLength, dest);
+}

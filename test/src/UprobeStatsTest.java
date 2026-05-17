@@ -517,7 +517,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void accessibilityRuntimePermission() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
 
         final String testAppPackage = "com.android.uprobestats.accessibility";

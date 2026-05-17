@@ -155,6 +155,7 @@ struct BpfFileDesc {
 
 fn get_file_vec() -> Vec<BpfFileDesc> {
     let mut files = vec![
+        BpfFileDesc { filename: "Accessibility.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "Binder.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "DisruptiveApp.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "GenericInstrumentation.bpf", maps: &[], progs: &[] },

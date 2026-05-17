@@ -76,6 +76,7 @@ apex {
             "GenericInstrumentation.bpf",
             "NfcTransceive.bpf",
             "ProcessManagement.bpf",
+            "Accessibility.bpf",
         ],
         default: [],
     }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
