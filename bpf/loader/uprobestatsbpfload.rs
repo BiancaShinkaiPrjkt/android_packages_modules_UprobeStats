@@ -25,6 +25,7 @@ use libc::{S_IRGRP, S_IRUSR, S_IRWXG, S_IRWXU, S_IWGRP, S_IWUSR};
 use log::{debug, error, info, Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
 use nix::fcntl::{fcntl, FdFlag, F_GETFD, F_SETFD};
 use nix::unistd::execve;
+use rustutils::android::system_properties;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
@@ -153,13 +154,19 @@ struct BpfFileDesc {
 }
 
 fn get_file_vec() -> Vec<BpfFileDesc> {
-    vec![
+    let mut files = vec![
         BpfFileDesc { filename: "Binder.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "DisruptiveApp.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "GenericInstrumentation.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "ProcessManagement.bpf", maps: &[], progs: &[] },
-    ]
+    ];
+
+    if system_properties::read_bool("ro.debuggable", false).unwrap_or(false) {
+        files.push(BpfFileDesc { filename: "ArtTest.bpf", maps: &[], progs: &[] });
+    }
+
+    files
 }
 
 fn create_root_owned_dir() -> Result<()> {

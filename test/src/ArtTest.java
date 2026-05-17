@@ -21,33 +21,18 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assume.assumeTrue;
 
 import android.cts.statsdatom.lib.AtomTestUtils;
-import android.cts.statsdatom.lib.DeviceUtils;
-import android.cts.statsdatom.lib.ReportUtils;
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.host.HostFlagsValueProvider;
 
 import com.android.compatibility.common.util.CpuFeatures;
-import com.android.os.StatsLog;
-import com.android.tradefed.device.DeviceNotAvailableException;
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.util.RunUtil;
-import com.android.uprobestats.TestUprobeStatsAtomReported;
-import com.android.uprobestats.UprobestatsExtensionAtoms;
 
-import com.google.protobuf.ExtensionRegistry;
-
-import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-
-import java.util.List;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Tests that UprobeStats can instrument both AOT and JIT compiled java code via integration with
@@ -83,24 +68,20 @@ public class ArtTest extends BaseHostJUnit4Test {
                 JIT_CONFIG,
                 UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(com.android.uprobestats.UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
+
         // Should trigger ActivityTaskManagerService#startActivityAsUser
         getDevice()
                 .executeShellCommand(
                         "am start -n" + " com.android.uprobestats.disruptive/.TestActivity");
 
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
-
         // See if the atom made it
-        TestUprobeStatsAtomReported reported =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                        .findFirst()
-                        .get();
-        assertThat(reported.getFirstField()).isEqualTo(1);
-        assertThat(reported.getSecondField()).isEqualTo(-2);
-        assertThat(reported.getThirdField())
-                .isEqualTo(COM_ANDROID_UPROBESTATS_DISRUPTIVE_PACKAGE_NAME_HASH);
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                reported -> reported.getFirstField() == 1
+                        && reported.getSecondField() == -2
+                        && reported.getThirdField() == COM_ANDROID_UPROBESTATS_DISRUPTIVE_PACKAGE_NAME_HASH
+        );
     }
 
     // hash of the string "shell", which gets sent as a long to statsd
@@ -109,26 +90,32 @@ public class ArtTest extends BaseHostJUnit4Test {
 
     @Test
     public void fetchValuesFromRegistersAndStack_aot() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 AOT_CONFIG,
                 UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
+        mUprobeStatsTestRule.waitForBpfAttachment(com.android.uprobestats.UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
+
         // Set tempallowlist
-        getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.google.android.tts");
-        // Allow UprobeStats/StatsD time to collect metric
-        RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_LONG);
+        getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.android.shell");
 
         // See if the atom made it
-        TestUprobeStatsAtomReported match =
-                mUprobeStatsTestRule
-                        .getExtensionAtoms(UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                        .findFirst()
-                        .get();
-        assertThat(match.getFirstField()).isEqualTo(1); // boolean true
-        assertThat(match.getSecondField()).isEqualTo(REASON_CODE);
-        assertThat(match.getThirdField()).isEqualTo(SHELL_HASH);
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                match -> match.getFirstField() == 1
+                        && match.getSecondField() == REASON_CODE
+                        && match.getThirdField() == SHELL_HASH
+        );
+    }
+
+    private boolean isLibbpfEnabled() throws Exception {
+        // We use the presence of Binder.bpf as a proxy to determine if the device
+        // was built with RELEASE_UPROBESTATS_LIBBPF=true. This is a temporary
+        // workaround until all BPFs are migrated and the flag is removed.
+        return getDevice()
+                .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/ArtTest.bpf");
     }
 
     // TODO: b/445930395 - add tests for static methods and floating point arguments

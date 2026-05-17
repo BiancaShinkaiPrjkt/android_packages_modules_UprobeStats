@@ -235,3 +235,14 @@ static __always_inline __attribute__((unused)) int readStringFromArtStack(
   if (res.error < 0) return res.error;
   return readString(res.ptr, maxLength, dest);
 }
+
+/**
+ * getJitMethodStackFrame - Obtains stack base of the active JIT execution
+ * frame.
+ */
+static __always_inline __attribute__((unused)) uint8_t* getJitMethodStackFrame(
+    struct pt_regs* ctx) {
+  u64Result arg = getArg64(ctx, 0);
+  if (arg.error < 0) return NULL;
+  return (uint8_t*)PT_REGS_SP(ctx) + arg.val;
+}

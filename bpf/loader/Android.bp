@@ -32,6 +32,7 @@ rust_binary {
         "liblibc",
         "libnix",
         "libcommand_fds",
+        "librustutils",
     ],
     apex_available: [
         "com.android.uprobestats",

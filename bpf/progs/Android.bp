@@ -20,6 +20,15 @@ package {
 }
 
 libbpf_prog {
+    name: "ArtTest.bpf",
+    srcs: ["ArtTest.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
     name: "Binder.bpf",
     srcs: ["Binder.c"],
     header_libs: ["uprobestats_bpf_headers"],

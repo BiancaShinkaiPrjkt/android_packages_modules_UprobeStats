@@ -79,7 +79,7 @@ apex {
         ],
         default: [],
     }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
-        (true, true): [],
+        (true, true): ["ArtTest.bpf"],
         (default, default): [],
     }),
 
