@@ -263,3 +263,26 @@ readArtStack32(struct pt_regs* ctx, int precedingArgsFrameOffset) {
                                   (void*)PT_REGS_SP(ctx) + offset);
   return res;
 }
+
+/**
+ * canonicalizeAddress - Strips top-byte tags from 64-bit pointers to yield a
+ * valid kernel virtual address compatible with BPF probe readers.
+ *
+ * Modern Android on ARM64 utilizes the Top-Byte-Ignore (TBI) hardware feature
+ * to embed memory tags (MTE) within the upper 8 bits (56-63) of pointer
+ * variables for security and verification auditing. While the CPU hardware
+ * implicitly ignores these tags during execution, the Linux Kernel BPF
+ * subsystem enforces strict canonical pointer boundaries and explicitly faults
+ * when fed tagged address scalars. We must explicitly mask out these tags to
+ * guarantee safe kernel-to-user boundary crossing.
+ *
+ * Ref: https://source.android.com/docs/security/test/tagged-pointers
+ */
+static __always_inline __attribute__((unused)) void* canonicalizeAddress(
+    void* addr) {
+#if defined(__TARGET_ARCH_arm64)
+  return (void*)((uint64_t)addr & 0x00FFFFFFFFFFFFFFULL);
+#else
+  return addr;
+#endif
+}

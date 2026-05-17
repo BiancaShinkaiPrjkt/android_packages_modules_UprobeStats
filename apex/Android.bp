@@ -71,12 +71,13 @@ apex {
 
     libbpf_progs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
         true: [
+            "Accessibility.bpf",
             "Binder.bpf",
+            "BitmapAllocation.bpf",
             "DisruptiveApp.bpf",
             "GenericInstrumentation.bpf",
             "NfcTransceive.bpf",
             "ProcessManagement.bpf",
-            "Accessibility.bpf",
         ],
         default: [],
     }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {

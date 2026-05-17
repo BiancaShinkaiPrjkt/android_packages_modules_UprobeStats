@@ -26,8 +26,8 @@ public class BitmapTestActivity extends Activity {
     android.graphics.Bitmap longLivedBitmap;
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    protected void onStart() {
+        super.onStart();
         handleIntent(getIntent());
     }
 

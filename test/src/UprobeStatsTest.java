@@ -566,7 +566,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     private int setupBitmapTest(String configName, int fieldNumber) throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         final int uid = DeviceUtils.getAppUid(getDevice(), BITMAP_TESTAPP_PACKAGE_NAME);
 
         // Warm-up launch (triggering dex2oat, verification, etc.)
