@@ -160,6 +160,7 @@ fn get_file_vec() -> Vec<BpfFileDesc> {
         BpfFileDesc { filename: "BitmapAllocation.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "DisruptiveApp.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "GenericInstrumentation.bpf", maps: &[], progs: &[] },
+        BpfFileDesc { filename: "KeepAlive.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "ProcessManagement.bpf", maps: &[], progs: &[] },
     ];

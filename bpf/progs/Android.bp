@@ -74,6 +74,15 @@ libbpf_prog {
 }
 
 libbpf_prog {
+    name: "KeepAlive.bpf",
+    srcs: ["KeepAlive.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
     name: "NfcTransceive.bpf",
     srcs: ["NfcTransceive.c"],
     header_libs: ["uprobestats_bpf_headers"],
