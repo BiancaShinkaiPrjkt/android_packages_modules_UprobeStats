@@ -1,12 +1,12 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value},
-    bpf_handler::{dynamic_instrumentation_payload::DynamicInstrumentationPayload, Handler},
+    bpf_handler::{Handler, dynamic_instrumentation_payload::DynamicInstrumentationPayload},
     bpf_types::BpfMap,
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
     string::bytes_as_nonempty_str,
 };
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use log::{debug, trace};
 use std::{collections::HashMap, num::TryFromIntError, time::Duration};
 use uprobestats_bpf_structs::AccessibilityEvent;
@@ -63,7 +63,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
             // Sort the events in descending order of timestamp, so that the most recent permission
             // grant is processed first. This is to ensure that the preceding a11y events
             // are associated with the correct permission grant.
-            events.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            events.sort_by_key(|b| std::cmp::Reverse(b.timestamp));
             a11y_runtime_permission_grants.extend(associate_events(events));
         }
         for AccessibilityRuntimePermissionGrant {
@@ -99,7 +99,9 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
                 ],
             };
             self.writer.write(atom);
-            trace!("wrote atom {ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT} for permission {permission_name}");
+            trace!(
+                "wrote atom {ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT} for permission {permission_name}"
+            );
         }
         Ok(())
     }
@@ -962,13 +964,10 @@ mod test {
 
         assert_eq!(handler.writer.written.len(), 2);
 
-        handler.writer.written.sort_by_key(|a| {
-            if let Value::Int32(uid) = a.fields[0].value {
-                uid
-            } else {
-                0
-            }
-        });
+        handler
+            .writer
+            .written
+            .sort_by_key(|a| if let Value::Int32(uid) = a.fields[0].value { uid } else { 0 });
 
         let atom_a = handler.writer.written[0].clone();
         let expected_a = UnstructuredAtom {
