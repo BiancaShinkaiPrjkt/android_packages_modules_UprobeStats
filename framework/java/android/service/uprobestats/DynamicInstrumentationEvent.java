@@ -30,7 +30,6 @@ import java.util.Objects;
  * Container for an event received from uprobestats.
  */
 @SystemApi
-@TestApi
 @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
 public final class DynamicInstrumentationEvent {
 
@@ -48,7 +47,6 @@ public final class DynamicInstrumentationEvent {
      * @param payload the payload ID of the event.
      */
     @SystemApi
-    @TestApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
     public DynamicInstrumentationEvent(
             int uid, @NonNull Instant timestamp, int payloadId, @NonNull Bundle payload) {
@@ -62,7 +60,6 @@ public final class DynamicInstrumentationEvent {
      * Get the UID of the process where the event was found.
      */
     @SystemApi
-    @TestApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
     public int getUid() {
         return mUid;
@@ -72,7 +69,6 @@ public final class DynamicInstrumentationEvent {
      * Get the approximate time when event was found.
      */
     @SystemApi
-    @TestApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
     @Nullable
     public Instant getTimestamp() {
@@ -83,7 +79,6 @@ public final class DynamicInstrumentationEvent {
      * Get the payload ID of the event.
      */
     @SystemApi
-    @TestApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
     public int getPayloadId() {
         return mPayloadId;
@@ -93,7 +88,6 @@ public final class DynamicInstrumentationEvent {
      * Get the payload of the event. The contents depend on the payload ID.
      */
     @SystemApi
-    @TestApi
     @FlaggedApi(Flags.FLAG_DYNAMIC_INSTRUMENTATION_EVENT_SERVICE)
     @NonNull
     public Bundle getPayload() {
