@@ -23,6 +23,7 @@
 #include <string.h>
 #include <uprobestats_bpf_fns.h>
 #include <uprobestats_bpf_structs.h>
+#include <uprobestats_string_helpers.h>
 
 DEFINE_BPF_RINGBUF_EXT(BindServiceLocked_output_buf, struct BindServiceLocked,
                        4096, AID_UPROBESTATS, AID_UPROBESTATS, 0600, "", "",
@@ -81,8 +82,8 @@ DEFINE_BPF_PROG("uprobe/bind_service_locked", AID_UPROBESTATS, AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret = recordString(intent_package_name_ptr, MAX_STRING_LENGTH,
-                     output->intent_package);
+  ret = readJavaStringAsBytes(intent_package_name_ptr, MAX_STRING_LENGTH,
+                             &output->intent_package);
   if (ret < 0)
     goto out;
 
@@ -92,8 +93,8 @@ DEFINE_BPF_PROG("uprobe/bind_service_locked", AID_UPROBESTATS, AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret =
-      recordString(intent_action_ptr, MAX_STRING_LENGTH, output->intent_action);
+  ret = readJavaStringAsBytes(intent_action_ptr, MAX_STRING_LENGTH,
+                             &output->intent_action);
   if (ret < 0)
     goto out;
 
@@ -113,8 +114,8 @@ DEFINE_BPF_PROG("uprobe/bind_service_locked", AID_UPROBESTATS, AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret = recordString(intent_component_name_package_ptr, MAX_STRING_LENGTH,
-                     output->intent_component_name_package);
+  ret = readJavaStringAsBytes(intent_component_name_package_ptr, MAX_STRING_LENGTH,
+                             &output->intent_component_name_package);
   if (ret < 0)
     goto out;
 
@@ -124,14 +125,17 @@ DEFINE_BPF_PROG("uprobe/bind_service_locked", AID_UPROBESTATS, AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret = recordString(intent_component_name_class_ptr, MAX_STRING_LENGTH,
-                     output->intent_component_name_class);
+  ret = readJavaStringAsBytes(intent_component_name_class_ptr, MAX_STRING_LENGTH,
+                             &output->intent_component_name_class);
   if (ret < 0)
     goto out;
 
-  ret = recordStringArgFromSp(ctx, MAX_STRING_LENGTH,
-                              kCallingPackageStackFrameOffset,
-                              output->calling_package);
+  void *calling_pkg_ptr = NULL;
+  ret = bpf_probe_read_user(&calling_pkg_ptr, 4, (void *)ctx->sp + kCallingPackageStackFrameOffset);
+  if (ret < 0)
+    goto out;
+  ret = readJavaStringAsBytes(calling_pkg_ptr, MAX_STRING_LENGTH,
+                             &output->calling_package);
 
 out:
   output->error_code = ret;
@@ -163,7 +167,7 @@ DEFINE_BPF_PROG("uprobe/set_component_enabled_setting", AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret = recordString(class_name, 64, output->class_name);
+  ret = readJavaStringAsBytes(class_name, 64, &output->class_name);
   if (ret < 0)
     goto out;
 
@@ -172,12 +176,12 @@ DEFINE_BPF_PROG("uprobe/set_component_enabled_setting", AID_UPROBESTATS,
   if (ret < 0)
     goto out;
 
-  ret = recordString(package_name, 64, output->package_name);
+  ret = readJavaStringAsBytes(package_name, 64, &output->package_name);
   if (ret < 0)
     goto out;
 
   void *calling_package_name = (void *)ctx->regs[6];
-  ret = recordString(calling_package_name, 64, output->calling_package_name);
+  ret = readJavaStringAsBytes(calling_package_name, 64, &output->calling_package_name);
   if (ret < 0)
     goto out;
 

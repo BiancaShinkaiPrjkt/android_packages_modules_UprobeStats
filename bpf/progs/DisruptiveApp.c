@@ -95,29 +95,40 @@ int uprobe_bind_service_locked(struct pt_regs* ctx) {
   void* compPtr = compRes.ptr;
 
   int ret =
-      readComponentPackage(compPtr, 64, output->intent_component_name_package);
+      readComponentPackage(compPtr, 64, &output->intent_component_name_package);
   if (ret < 0) {
     output->error_code = ret;
     bpf_ringbuf_submit(output, 0);
     return 0;
   }
 
-  ret = readComponentClass(compPtr, 64, output->intent_component_name_class);
+  ret = readComponentClass(compPtr, 64, &output->intent_component_name_class);
   if (ret < 0) {
     output->error_code = ret;
     bpf_ringbuf_submit(output, 0);
     return 0;
   }
 
-  ret = readString(callingPkgPtr, 64, output->calling_package);
+  ret = readJavaStringAsBytes(callingPkgPtr, 64, &output->calling_package);
   if (ret < 0) {
     output->error_code = ret;
     bpf_ringbuf_submit(output, 0);
     return 0;
   }
 
-  output->intent_package[0] = '\0';
-  output->intent_action[0] = '\0';
+  int retPkg = readIntentPackageAsBytes(intentPtr, MAX_STRING_LENGTH, &output->intent_package);
+  if (retPkg < 0 && retPkg != -EFAULT) {
+    output->error_code = retPkg;
+    bpf_ringbuf_submit(output, 0);
+    return 0;
+  }
+
+  int retAction = readIntentActionAsBytes(intentPtr, MAX_STRING_LENGTH, &output->intent_action);
+  if (retAction < 0 && retAction != -EFAULT) {
+    output->error_code = retAction;
+    bpf_ringbuf_submit(output, 0);
+    return 0;
+  }
 
   bpf_ringbuf_submit(output, 0);
   return 0;
@@ -168,21 +179,21 @@ int uprobe_set_component_enabled_setting(struct pt_regs* ctx) {
   void* componentNamePtr = componentNameRes.ptr;
   void* callingPkgPtr = callingPkgRes.ptr;
 
-  int retSet = readComponentPackage(componentNamePtr, 64, output->package_name);
+  int retSet = readComponentPackage(componentNamePtr, 64, &output->package_name);
   if (retSet < 0) {
     output->error_code = retSet;
     bpf_ringbuf_submit(output, 0);
     return 0;
   }
 
-  retSet = readComponentClass(componentNamePtr, 64, output->class_name);
+  retSet = readComponentClass(componentNamePtr, 64, &output->class_name);
   if (retSet < 0) {
     output->error_code = retSet;
     bpf_ringbuf_submit(output, 0);
     return 0;
   }
 
-  retSet = readString(callingPkgPtr, 64, output->calling_package_name);
+  retSet = readJavaStringAsBytes(callingPkgPtr, 64, &output->calling_package_name);
   if (retSet < 0) {
     output->error_code = retSet;
     bpf_ringbuf_submit(output, 0);

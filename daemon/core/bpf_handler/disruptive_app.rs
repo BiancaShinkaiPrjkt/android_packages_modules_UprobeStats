@@ -1,15 +1,15 @@
 use crate::{
     atom::{AtomWriter, CodegenAtom},
     bpf_handler::{
-        dynamic_instrumentation_payload::DynamicInstrumentationPayload,
-        get_current_timestamp_millis, Handler,
+        Handler, dynamic_instrumentation_payload::DynamicInstrumentationPayload,
+        get_current_timestamp_millis,
     },
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
     device_properties::DeviceProperties,
     error::UprobeStatsErrorKind,
-    string::{bytes_as_nonempty_str, bytes_as_str},
+    string::java_string_bytes_as_string,
 };
 use anyhow::Result;
 use log::{debug, trace};
@@ -42,12 +42,21 @@ where
         if data.error_code < 0 {
             return Err(UprobeStatsErrorKind::BpfProgramError(data.error_code).into());
         }
-        let package_name = bytes_as_nonempty_str(&data.package_name)
+        let package_cow = java_string_bytes_as_string(&data.package_name)
             .map_err(|_| UprobeStatsErrorKind::BpfDataInvalid(1))?;
-        let class_name = bytes_as_nonempty_str(&data.class_name)
+        let package_name = package_cow.as_ref();
+        if package_name.is_empty() {
+            return Err(UprobeStatsErrorKind::BpfDataInvalid(1).into());
+        }
+        let class_cow = java_string_bytes_as_string(&data.class_name)
             .map_err(|_| UprobeStatsErrorKind::BpfDataInvalid(2))?;
+        let class_name = class_cow.as_ref();
+        if class_name.is_empty() {
+            return Err(UprobeStatsErrorKind::BpfDataInvalid(2).into());
+        }
         let new_state = data.new_state;
-        let calling_package_name = bytes_as_str(&data.calling_package_name)?;
+        let calling_package_cow = java_string_bytes_as_string(&data.calling_package_name)?;
+        let calling_package_name = calling_package_cow.as_ref();
 
         let is_disabled_launcher_activity = self
             .check_disabled_launcher_activity_and_log_to_statsd(
@@ -89,7 +98,9 @@ where
         let service = self.bridge_service.get()?;
         let is_launcher_activity = service.isLauncherActivity(package_name, class_name, true)?;
 
-        debug!("ComponentEnabledSetting: package_name={package_name:?}, class_name={class_name:?}, new_state={new_state:?}, calling_package_name={calling_package_name:?}, is_launcher_activity={is_launcher_activity}");
+        debug!(
+            "ComponentEnabledSetting: package_name={package_name:?}, class_name={class_name:?}, new_state={new_state:?}, calling_package_name={calling_package_name:?}, is_launcher_activity={is_launcher_activity}"
+        );
         if !self.device_properties.is_user_build() {
             self.writer.write(CodegenAtom::SetComponentEnabledSettingReported {
                 package_name: package_name.to_string(),
@@ -170,11 +181,16 @@ where
         if data.error_code < 0 {
             return Err(UprobeStatsErrorKind::BpfProgramError(data.error_code).into());
         }
-        let calling_package = bytes_as_str(&data.calling_package)?;
-        let intent_package = bytes_as_str(&data.intent_package)?;
-        let intent_action = bytes_as_str(&data.intent_action)?;
-        let intent_component_name_package = bytes_as_str(&data.intent_component_name_package)?;
-        let intent_component_name_class = bytes_as_str(&data.intent_component_name_class)?;
+        let calling_cow = java_string_bytes_as_string(&data.calling_package)?;
+        let calling_package = calling_cow.as_ref();
+        let intent_pkg_cow = java_string_bytes_as_string(&data.intent_package)?;
+        let intent_package = intent_pkg_cow.as_ref();
+        let intent_action_cow = java_string_bytes_as_string(&data.intent_action)?;
+        let intent_action = intent_action_cow.as_ref();
+        let intent_comp_pkg_cow = java_string_bytes_as_string(&data.intent_component_name_package)?;
+        let intent_component_name_package = intent_comp_pkg_cow.as_ref();
+        let intent_comp_cls_cow = java_string_bytes_as_string(&data.intent_component_name_class)?;
+        let intent_component_name_class = intent_comp_cls_cow.as_ref();
         let flags = data.bind_flags;
         let has_bal_flag = (data.bind_flags & BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS) != 0;
         debug!(
@@ -310,7 +326,7 @@ mod test {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::IUprobeStatsBridgeService::MockIUprobeStatsBridgeService;
-    use zerocopy::FromBytes;
+    use uprobestats_bpf_structs::JavaStringBytes;
 
     fn setup_component_handler(
         mock_bridge: MockIUprobeStatsBridgeService,
@@ -370,11 +386,20 @@ mod test {
         (handler, task)
     }
 
-    fn c_str_arr<const N: usize>(s: &str) -> [libc::c_char; N] {
-        let mut arr = [0; N];
-        let bytes: &[libc::c_char] = FromBytes::ref_from_bytes(s.as_bytes()).unwrap();
-        arr[..bytes.len()].copy_from_slice(bytes);
-        arr
+    fn create_jsb(s: &str) -> JavaStringBytes {
+        let mut data = [0i8; 128];
+        let bytes = s.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if i < 128 {
+                data[i] = b as i8;
+            }
+        }
+        JavaStringBytes {
+            encoding: 0,
+            length_bytes: bytes.len() as u32,
+            original_char_count: bytes.len() as u32,
+            data,
+        }
     }
 
     fn create_component_enabled_setting(
@@ -385,10 +410,10 @@ mod test {
     ) -> ComponentEnabledSetting {
         ComponentEnabledSetting {
             error_code: 0,
-            package_name: c_str_arr(package_name),
-            class_name: c_str_arr(class_name),
+            package_name: create_jsb(package_name),
+            class_name: create_jsb(class_name),
             new_state,
-            calling_package_name: c_str_arr(calling_package_name),
+            calling_package_name: create_jsb(calling_package_name),
         }
     }
 
@@ -564,12 +589,12 @@ mod test {
     ) -> BindServiceLocked {
         BindServiceLocked {
             error_code: 0,
-            intent_package: c_str_arr(intent_package),
-            intent_component_name_package: c_str_arr(intent_component_name_package),
-            calling_package: c_str_arr(calling_package),
+            intent_package: create_jsb(intent_package),
+            intent_component_name_package: create_jsb(intent_component_name_package),
+            calling_package: create_jsb(calling_package),
             bind_flags,
-            intent_action: c_str_arr(intent_action.unwrap_or("")),
-            intent_component_name_class: c_str_arr(intent_component_name_class.unwrap_or("")),
+            intent_action: create_jsb(intent_action.unwrap_or("")),
+            intent_component_name_class: create_jsb(intent_component_name_class.unwrap_or("")),
         }
     }
 

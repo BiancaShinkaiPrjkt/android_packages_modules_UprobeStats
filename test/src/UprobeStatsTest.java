@@ -343,6 +343,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
 
+        // Ensure the target app is not running
+        getDevice().executeShellCommand("am force-stop com.android.uprobestats.disruptive");
+
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
                 TEST_MALWARE_SIGNAL_CONFIG,
@@ -442,6 +445,37 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         mUprobeStatsTestRule.assertSelfMetricsReported(
                 UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_BIND_SERVICE_LOCKED,
                 UprobeStatsBpfMapPath.BPF_MAP_PATH_DISRUPTIVE_APP_BIND_SERVICE_LOCKED_OUTPUT_BUF);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES)
+    public void disruptiveAppActivity_utf16IntentAction() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        final String utf16Action = "テスト文字列🚀";
+
+        // Ensure the target app is not running
+        getDevice().executeShellCommand("am force-stop com.android.uprobestats.disruptive");
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                TEST_MALWARE_SIGNAL_CONFIG,
+                UprobestatsExtensionAtoms.BIND_SERVICE_LOCKED_WITH_BAL_FLAGS_REPORTED_FIELD_NUMBER);
+
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_BIND_SERVICE_LOCKED);
+
+        getDevice().executeShellCommand(
+                "am start -n com.android.uprobestats.disruptive/.TestActivity "
+                        + "--es test_action " + utf16Action);
+
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.bindServiceLockedWithBalFlagsReported,
+                atom ->
+                        atom.getCallingPackageName()
+                                        .equals("com.android.uprobestats.disruptive")
+                                && atom.getIntentAction().equals(utf16Action));
     }
 
     @Test
