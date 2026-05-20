@@ -18,18 +18,18 @@
 
 use android_ids::AID_UPROBESTATS;
 use android_logger::AndroidLogger;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use command_fds::inherited::{init_inherited_fds, take_fd_ownership};
-use libbpf_rs::{set_print, AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel};
+use libbpf_rs::{AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel, set_print};
 use libc::{S_IRGRP, S_IRUSR, S_IRWXG, S_IRWXU, S_IWGRP, S_IWUSR};
-use log::{debug, error, info, Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
-use nix::fcntl::{fcntl, FdFlag, F_GETFD, F_SETFD};
+use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError, debug, error, info};
+use nix::fcntl::{F_GETFD, F_SETFD, FdFlag, fcntl};
 use nix::unistd::execve;
 use rustutils::android::system_properties;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::{env, panic};
@@ -121,8 +121,8 @@ fn libbpf_print(level: PrintLevel, msg: String) {
     }
 }
 
-const PERM_GRW: u32 = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP;
-const PERM_UGR: u32 = S_IRUSR | S_IRGRP;
+const PERM_GRW: libc::mode_t = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP;
+const PERM_UGR: libc::mode_t = S_IRUSR | S_IRGRP;
 
 const BPF_FS_PATH: &str = "/sys/fs/bpf/uprobestats/";
 
@@ -179,7 +179,10 @@ fn create_root_owned_dir() -> Result<()> {
     }
     fs::create_dir(dir_path)
         .map_err(|e| anyhow!("Failed to create {}: {e}", dir_path.display()))?;
-    fs::set_permissions(dir_path, Permissions::from_mode(S_IRWXU))
+    let perm = S_IRWXU;
+    #[cfg(target_pointer_width = "32")]
+    let perm = perm.into();
+    fs::set_permissions(dir_path, Permissions::from_mode(perm))
         .map_err(|e| anyhow!("Failed to set permissions for {}: {e}", dir_path.display()))?;
     Ok(())
 }
@@ -187,7 +190,10 @@ fn create_root_owned_dir() -> Result<()> {
 fn transfer_dir_ownership_to_uprobestats() -> Result<()> {
     let dir_path = Path::new(BPF_FS_PATH);
     info!("Setting owner and file permissions for {}", dir_path.display());
-    fs::set_permissions(dir_path, Permissions::from_mode(S_IRWXU | S_IRWXG))
+    let perm = S_IRWXU | S_IRWXG;
+    #[cfg(target_pointer_width = "32")]
+    let perm = perm.into();
+    fs::set_permissions(dir_path, Permissions::from_mode(perm))
         .map_err(|e| anyhow!("Failed to restrict permissions on {}: {}", dir_path.display(), e))?;
     chown(dir_path, Some(AID_UPROBESTATS), Some(AID_UPROBESTATS))
         .map_err(|e| anyhow!("Failed to chown {} to uprobestats: {}", dir_path.display(), e))?;
@@ -239,7 +245,10 @@ fn libbpf_worker(file_desc: &BpfFileDesc) -> Result<()> {
 
         debug!("Pinning map: {}", pinpath.display());
         map.pin(pinpath).map_err(|e| anyhow!("Failed to pin map {name}: {e}"))?;
-        fs::set_permissions(pinpath, Permissions::from_mode(PERM_GRW)).map_err(|e| {
+        let perm = PERM_GRW;
+        #[cfg(target_pointer_width = "32")]
+        let perm = perm.into();
+        fs::set_permissions(pinpath, Permissions::from_mode(perm)).map_err(|e| {
             anyhow!("Failed to set permissions 0660 on pinned map {}: {e}", pinpath.display())
         })?;
         chown(pinpath, Some(AID_UPROBESTATS), Some(AID_UPROBESTATS))
@@ -263,7 +272,10 @@ fn libbpf_worker(file_desc: &BpfFileDesc) -> Result<()> {
         debug!("Pinning program {}: {}", name, pinpath.display());
         prog.pin(pinpath).map_err(|e| anyhow!("Failed to pin prog {name}: {e}"))?;
 
-        fs::set_permissions(pinpath, Permissions::from_mode(PERM_UGR)).map_err(|e| {
+        let perm = PERM_UGR;
+        #[cfg(target_pointer_width = "32")]
+        let perm = perm.into();
+        fs::set_permissions(pinpath, Permissions::from_mode(perm)).map_err(|e| {
             anyhow!("Failed to set permissions 0440 on pinned prog {}: {e}", pinpath.display())
         })?;
         chown(pinpath, Some(AID_UPROBESTATS), Some(AID_UPROBESTATS))
