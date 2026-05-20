@@ -16,6 +16,7 @@
 #pragma once
 
 #include "uprobestats_bpf_core.h"
+#include "uprobestats_string_helpers.h"
 
 /**
  * Android Runtime (ART) memory layout constants used universally across
@@ -173,6 +174,19 @@ static __always_inline __attribute__((unused)) int readString(
 
   dest[readLen] = '\0';
   return readLen;
+}
+
+
+/**
+ * readJavaStringArgAsBytes - Convenience helper fetching a String arg from
+ * registers into JavaStringBytes.
+ */
+static __always_inline __attribute__((unused)) int readJavaStringArgAsBytes(
+    struct pt_regs* ctx, uint32_t maxDataLength, int position,
+    struct JavaStringBytes* dest) {
+  ptrResult res = getArgCompressedRef(ctx, position);
+  if (res.error < 0) return res.error;
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
 }
 
 /**
