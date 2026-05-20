@@ -63,6 +63,29 @@ struct CallTimestamp {
   unsigned long timestampNs;
 };
 
+/**
+ * JavaStringBytes - BPF-to-userspace transfer container for Java String objects.
+ *
+ * Designed to safely capture ART `mirror::String` payloads in kernel space
+ * while deferring complex encoding validation and string reconstruction to userspace.
+ *
+ * @encoding: The compression flag extracted from the ART string count field.
+ *   - 0: Latin-1 (ISO-8859-1), where each character occupies 1 byte.
+ *   - 1: UTF-16 LE, where each character occupies 2 bytes.
+ * @length_bytes: The number of raw bytes actually copied into @data. BPF ring buffers
+ *   enforce strict capacity limits (MAX_STRING_LENGTH), capping the captured payload.
+ * @original_char_count: The true, un-truncated character length of the string object
+ *   residing in the managed ART heap (count >> 1). Userspace checks this against
+ *   @length_bytes to determine if the string was captured in full or cropped.
+ * @data: Fixed-size buffer containing the raw captured byte payload.
+ */
+struct JavaStringBytes {
+  uint32_t encoding;
+  uint32_t length_bytes;
+  uint32_t original_char_count;
+  char data[MAX_STRING_LENGTH];
+};
+
 struct CallResult {
   unsigned long pc;
   unsigned long regs[10];
