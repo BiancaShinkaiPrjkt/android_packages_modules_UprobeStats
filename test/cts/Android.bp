@@ -44,7 +44,6 @@ android_test {
     test_suites: [
         "cts",
         "device-tests",
-        "mcts-uprobestats",
         "mts-uprobestats",
     ],
     jni_libs: ["libdynamic_instrumentation_manager_test_jni"],
