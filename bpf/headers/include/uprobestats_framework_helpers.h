@@ -29,23 +29,49 @@ readIntentComponent(void* intentPtr) {
   return readCompressedRef(intentPtr + OFFSET_INTENT_COMPONENT);
 }
 
+#define OFFSET_INTENT_ACTION 8
+#define OFFSET_INTENT_PACKAGE 48
+
+/**
+ * readIntentActionAsBytes - Reads the action string from an Intent object
+ * into a JavaStringBytes struct.
+ */
+static __always_inline __attribute__((unused)) int readIntentActionAsBytes(
+    void* intentPtr, unsigned int maxDataLength, struct JavaStringBytes* dest) {
+  ptrResult res = readCompressedRef(intentPtr + OFFSET_INTENT_ACTION);
+  if (res.error < 0) return res.error;
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
+}
+
+/**
+ * readIntentPackageAsBytes - Reads the package name string from an Intent object
+ * into a JavaStringBytes struct.
+ */
+static __always_inline __attribute__((unused)) int readIntentPackageAsBytes(
+    void* intentPtr, unsigned int maxDataLength, struct JavaStringBytes* dest) {
+  ptrResult res = readCompressedRef(intentPtr + OFFSET_INTENT_PACKAGE);
+  if (res.error < 0) return res.error;
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
+}
+
 /**
  * readComponentPackage - Reads the package name string from a ComponentName
  * object.
  */
 static __always_inline __attribute__((unused)) int readComponentPackage(
-    void* compPtr, unsigned int maxLength, char* dest) {
+    void* compPtr, unsigned int maxDataLength, struct JavaStringBytes* dest) {
   ptrResult res = readCompressedRef(compPtr + OFFSET_COMPONENT_PACKAGE);
   if (res.error < 0) return res.error;
-  return readString(res.ptr, maxLength, dest);
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
 }
 
 /**
  * readComponentClass - Reads the class name string from a ComponentName object.
  */
 static __always_inline __attribute__((unused)) int readComponentClass(
-    void* compPtr, unsigned int maxLength, char* dest) {
+    void* compPtr, unsigned int maxDataLength, struct JavaStringBytes* dest) {
   ptrResult res = readCompressedRef(compPtr + OFFSET_COMPONENT_CLASS);
   if (res.error < 0) return res.error;
-  return readString(res.ptr, maxLength, dest);
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
 }
+

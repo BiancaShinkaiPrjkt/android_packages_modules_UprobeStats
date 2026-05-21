@@ -109,20 +109,20 @@ struct UpdateDeviceIdleTempAllowlistRecord {
 
 struct BindServiceLocked {
   int64_t error_code;
-  char intent_action[MAX_STRING_LENGTH];
-  char intent_package[MAX_STRING_LENGTH];
-  char intent_component_name_package[MAX_STRING_LENGTH];
-  char intent_component_name_class[MAX_STRING_LENGTH];
+  struct JavaStringBytes intent_action;
+  struct JavaStringBytes intent_package;
+  struct JavaStringBytes intent_component_name_package;
+  struct JavaStringBytes intent_component_name_class;
   long bind_flags;
-  char calling_package[MAX_STRING_LENGTH];
+  struct JavaStringBytes calling_package;
 };
 
 struct ComponentEnabledSetting {
   int64_t error_code;
-  char package_name[MAX_STRING_LENGTH];
-  char class_name[MAX_STRING_LENGTH];
+  struct JavaStringBytes package_name;
+  struct JavaStringBytes class_name;
   int new_state;
-  char calling_package_name[MAX_STRING_LENGTH];
+  struct JavaStringBytes calling_package_name;
 };
 
 struct ProcessChange {

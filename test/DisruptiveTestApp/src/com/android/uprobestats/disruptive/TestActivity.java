@@ -33,6 +33,10 @@ public class TestActivity extends Activity {
         Log.i(TAG, "onCreate");
         super.onCreate(bundle);
         Intent intent = new Intent(this, TestService.class);
+        String customAction = getIntent().getStringExtra("test_action");
+        if (customAction != null) {
+            intent.setAction(customAction);
+        }
         int flags = Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS;
         boolean bound = bindService(intent, new Fake(), flags);
         Log.i(TAG, "bound: " + bound);
