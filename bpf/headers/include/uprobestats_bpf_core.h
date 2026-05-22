@@ -67,7 +67,8 @@ typedef struct {
  *
  * @position: The 0-based index of the function argument.
  */
-static __always_inline int getSystemStackArgOffset(unsigned int position) {
+static __always_inline __attribute__((unused)) int getSystemStackArgOffset(
+    unsigned int position) {
 #if defined(__TARGET_ARCH_arm64)
   // ARM64 provides 8 physical registers (X0-X7). Arguments at index 8 and
   // beyond spill onto the stack and are calculated via (position - 8) * 8.
@@ -84,6 +85,7 @@ static __always_inline int getSystemStackArgOffset(unsigned int position) {
   // for packed smaller arguments or large composite types.
   return 8 + (position - 6) * 8;
 #else
+  (void)position;
   return 0;
 #endif
 }
