@@ -17,7 +17,6 @@
 package com.android.uprobestats;
 
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BINDER_TRANSACTION;
-import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_INSTRUMENTATION;
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SCALED_INSTRUMENTATION;
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SNAPSHOT;
 import static android.uprobestats.mainline.flags.Flags.FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES;
@@ -120,7 +119,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
-        FLAG_ENABLE_BITMAP_INSTRUMENTATION,
+        FLAG_ENABLE_BITMAP_SNAPSHOT,
     })
     public void bitmapAllocation() throws Exception {
         final int uid =
@@ -167,7 +166,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
-        FLAG_ENABLE_BITMAP_INSTRUMENTATION,
         FLAG_ENABLE_BITMAP_SNAPSHOT,
     })
     public void bitmapAllocationSnapshot() throws Exception {
@@ -231,7 +229,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
-        FLAG_ENABLE_BITMAP_INSTRUMENTATION,
         FLAG_ENABLE_BITMAP_SNAPSHOT,
         FLAG_ENABLE_BITMAP_SCALED_INSTRUMENTATION,
     })

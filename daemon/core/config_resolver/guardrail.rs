@@ -1,7 +1,7 @@
 //! Handles allow list of code that can be instrumented on user devices.
 use crate::bpf_types::BpfProgram;
-use anyhow::{anyhow, bail, Result};
-use uprobestats_proto::config::{uprobestats_config::task::ProbeConfig, UprobestatsConfig};
+use anyhow::{Result, anyhow, bail};
+use uprobestats_proto::config::{UprobestatsConfig, uprobestats_config::task::ProbeConfig};
 
 const ALLOWED_METHOD_PREFIXES: [&str; 8] = [
     "com.android.server.am.ActivityManagerService$LocalService.updateDeviceIdleTempAllowlist",

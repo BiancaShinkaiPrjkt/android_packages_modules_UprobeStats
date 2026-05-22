@@ -1,6 +1,6 @@
 //! Resolves UprobestatsConfig protos into a list of concrete probes to be attached.
 use crate::bpf_types::{BpfMap, BpfProgram};
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{Result, anyhow, bail, ensure};
 use protobuf::Message;
 use std::clone::Clone;
 use std::collections::{HashMap, HashSet};
@@ -8,15 +8,15 @@ use std::ffi::c_ulong;
 use std::time::Duration;
 use thiserror::Error;
 use uprobestats_proto::config::{
-    uprobestats_config::{
-        task::{
-            binder_transaction_filter::method_config,
-            binder_transaction_filter::method_config::AtomFieldPosition, ProbeConfig,
-            StatsdLoggingConfig, TargetProcessSelection,
-        },
-        Task,
-    },
     UprobestatsConfig,
+    uprobestats_config::{
+        Task,
+        task::{
+            ProbeConfig, StatsdLoggingConfig, TargetProcessSelection,
+            binder_transaction_filter::method_config,
+            binder_transaction_filter::method_config::AtomFieldPosition,
+        },
+    },
 };
 
 mod guardrail;
@@ -408,8 +408,7 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
             uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
         }
         BpfProgram::BitmapAllocationActivityPerformStart => {
-            uprobestats_mainline_flags_rust::enable_bitmap_instrumentation()
-                || uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
+            uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
         }
         BpfProgram::BinderExecTransactInternal => {
             uprobestats_mainline_flags_rust::enable_binder_transaction()
@@ -442,8 +441,7 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
             uprobestats_mainline_flags_rust::uprobestats_monitor_disruptive_app_activities()
         }
         BpfMap::BitmapAllocationOutput => {
-            uprobestats_mainline_flags_rust::enable_bitmap_instrumentation()
-                || uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
+            uprobestats_mainline_flags_rust::enable_bitmap_snapshot()
                 || uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
         }
         BpfMap::BinderOutputBuf => uprobestats_mainline_flags_rust::enable_binder_transaction(),
@@ -464,17 +462,17 @@ mod tests {
     use super::*;
     use protobuf::Message;
     use uprobestats_proto::config::{
+        UprobestatsConfig,
         uprobestats_config::{
+            Task,
             task::{
+                BinderTransactionFilter, ProbeConfig,
+                binder_transaction_filter::MethodConfig as ProtoMethodConfig,
                 binder_transaction_filter::method_config::{
                     AtomConfig as ProtoAtomConfig, EventServiceConfig as ProtoEventServiceConfig,
                 },
-                binder_transaction_filter::MethodConfig as ProtoMethodConfig,
-                BinderTransactionFilter, ProbeConfig,
             },
-            Task,
         },
-        UprobestatsConfig,
     };
 
     fn make_task(duration: i32) -> Task {
