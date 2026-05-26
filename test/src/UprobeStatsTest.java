@@ -61,6 +61,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     private static final String BITMAP_ALLOCATION_SNAPSHOT_CONFIG = "bitmap_snapshot.textproto";
     private static final String BITMAP_TESTAPP_PACKAGE_NAME = "com.android.uprobestats.bitmap";
     private static final String BINDER_TRANSACTION_CONFIG = "binder.textproto";
+    private static final String WAKELOCK_TEST_APP_PACKAGE = "com.android.uprobestats.wakelock";
 
     @Rule(order = 0)
     public final CheckFlagsRule mCheckFlagsRule =
@@ -466,15 +467,16 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         mUprobeStatsTestRule.waitForBpfAttachment(
                 UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_BIND_SERVICE_LOCKED);
 
-        getDevice().executeShellCommand(
-                "am start -n com.android.uprobestats.disruptive/.TestActivity "
-                        + "--es test_action " + utf16Action);
+        getDevice()
+                .executeShellCommand(
+                        "am start -n com.android.uprobestats.disruptive/.TestActivity "
+                                + "--es test_action "
+                                + utf16Action);
 
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.bindServiceLockedWithBalFlagsReported,
                 atom ->
-                        atom.getCallingPackageName()
-                                        .equals("com.android.uprobestats.disruptive")
+                        atom.getCallingPackageName().equals("com.android.uprobestats.disruptive")
                                 && atom.getIntentAction().equals(utf16Action));
     }
 
@@ -597,6 +599,111 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         reported.getPermissionName().equals("android.permission.CAMERA")
                                 && reported.getPrecedingAccessibilityServiceConnectionCodeCount()
                                         > 0);
+    }
+
+    @Test
+    public void keepaliveWakelockAbuse_highFrequency() throws Exception {
+        runWakelockAbuseTest(
+                "HIGH_FREQUENCY",
+                SuspiciousWakelockBehaviorReported.BehaviorType
+                        .BEHAVIOR_TYPE_HIGH_FREQUENCY_ACQUISITION,
+                50);
+    }
+
+    @Test
+    public void keepaliveWakelockAbuse_longHeld() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                "keepalive.textproto",
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+
+        // Wait for BPF to attach
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_KEEPALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL);
+
+        // Trigger wakelock abuse pattern
+        triggerWakelockAbuse("LONG_HELD");
+
+        // Wait until the uprobestats process exits (duration is 30s in config)
+        mUprobeStatsTestRule.waitForUprobeStatsExit(40, TimeUnit.SECONDS);
+
+        // Release all locks at the end to clean up
+        triggerWakelockAbuse("RELEASE_ALL");
+
+        // Verify event count in self-metrics (we only expect 1 event)
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_KEEPALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_KEEPALIVE_OUTPUT_BUF,
+                atom -> assertThat(atom.getEventsCount()).isAtLeast(1L));
+
+        // Note: We cannot verify SuspiciousWakelockBehaviorReported atom for LONG_HELD
+        // because it has a 10-minute threshold in the daemon, which is too long for a test.
+    }
+
+    @Test
+    public void keepaliveWakelockAbuse_multipleSimultaneous() throws Exception {
+        runWakelockAbuseTest(
+                "MULTIPLE_SIMULTANEOUS",
+                SuspiciousWakelockBehaviorReported.BehaviorType
+                        .BEHAVIOR_TYPE_MULTIPLE_SIMULTANEOUS_LOCKS,
+                10);
+    }
+
+    @Test
+    public void keepaliveWakelockAbuse_cycling() throws Exception {
+        runWakelockAbuseTest(
+                "CYCLING",
+                SuspiciousWakelockBehaviorReported.BehaviorType.BEHAVIOR_TYPE_CYCLING_WAKELOCKS,
+                10);
+    }
+
+    private void runWakelockAbuseTest(
+            String action,
+            SuspiciousWakelockBehaviorReported.BehaviorType expectedBehaviorType,
+            long minExpectedEventCount)
+            throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                "keepalive.textproto",
+                UprobestatsExtensionAtoms.SUSPICIOUS_WAKELOCK_BEHAVIOR_REPORTED_FIELD_NUMBER);
+
+        // Wait for BPF to attach
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_KEEPALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL);
+
+        // Trigger wakelock abuse pattern
+        DeviceUtils.turnScreenOn(getDevice());
+        triggerWakelockAbuse(action);
+
+        // Wait until the uprobestats process exits (duration is 30s in config)
+        mUprobeStatsTestRule.waitForUprobeStatsExit(40, TimeUnit.SECONDS);
+
+        // Release all locks at the end to clean up
+        triggerWakelockAbuse("RELEASE_ALL");
+
+        // 1. Verify event count in self-metrics
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_KEEPALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_KEEPALIVE_OUTPUT_BUF,
+                atom -> assertThat(atom.getEventsCount()).isAtLeast(minExpectedEventCount));
+
+        // 2. Verify that the specific atom was reported
+        final int appUid = DeviceUtils.getAppUid(getDevice(), WAKELOCK_TEST_APP_PACKAGE);
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.suspiciousWakelockBehaviorReported,
+                atom -> atom.getBehaviorType() == expectedBehaviorType && atom.getUid() == appUid);
+    }
+
+    private void triggerWakelockAbuse(String action) throws Exception {
+        getDevice()
+                .executeShellCommand(
+                        "am start -n " + WAKELOCK_TEST_APP_PACKAGE + "/.MainActivity -a " + action);
     }
 
     private int setupBitmapTest(String configName, int fieldNumber) throws Exception {
