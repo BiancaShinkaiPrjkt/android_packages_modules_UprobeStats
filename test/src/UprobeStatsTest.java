@@ -629,8 +629,10 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void keepaliveWakelockAbuse_longHeld() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        ensureSystemServerCompiledIfX86();
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
@@ -682,8 +684,10 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             SuspiciousWakelockBehaviorReported.BehaviorType expectedBehaviorType,
             long minExpectedEventCount)
             throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        ensureSystemServerCompiledIfX86();
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
