@@ -37,6 +37,7 @@ rust_binary {
     apex_available: [
         "com.android.uprobestats",
     ],
+    prefer_rlib: true,
     min_sdk_version: "35",
     installable: false,
 }
