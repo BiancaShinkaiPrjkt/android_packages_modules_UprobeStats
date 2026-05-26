@@ -22,6 +22,7 @@ import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SNAPSH
 import static android.uprobestats.mainline.flags.Flags.FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import static org.junit.Assume.assumeTrue;
 
@@ -37,8 +38,16 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.util.RunUtil;
 
+import com.android.tradefed.device.ITestDevice;
+import com.android.tradefed.invoker.TestInformation;
+import com.android.tradefed.testtype.junit4.AfterClassWithInfo;
+import com.android.tradefed.testtype.junit4.BeforeClassWithInfo;
+
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 
 import java.util.concurrent.TimeUnit;
@@ -62,6 +71,12 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     private static final String BINDER_TRANSACTION_CONFIG = "binder.textproto";
     private static final String WAKELOCK_TEST_APP_PACKAGE = "com.android.uprobestats.wakelock";
 
+    /**
+     * Stores the original system_server compiler filter before we force 'speed' compilation so we
+     * can restore it during class cleanup.
+     */
+    private static String sOriginalSystemServerCompilerFilter;
+
     @Rule(order = 0)
     public final CheckFlagsRule mCheckFlagsRule =
             HostFlagsValueProvider.createCheckFlagsRule(this::getDevice);
@@ -69,6 +84,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     @Rule(order = 1)
     public final UprobeStatsTestRule mUprobeStatsTestRule =
             new UprobeStatsTestRule(this::getDevice);
+
+    @Rule(order = 2)
+    public final TestName mTestName = new TestName();
 
     @Test
     public void batteryStats_artApi() throws Exception {
@@ -553,6 +571,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
 
+        ensureSystemServerCompiledIfX86();
+
         final String testAppPackage = "com.android.uprobestats.accessibility";
         final String triggerAction = testAppPackage + ".TRIGGER_ACTION";
 
@@ -701,6 +721,119 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         getDevice()
                 .executeShellCommand(
                         "am start -n " + WAKELOCK_TEST_APP_PACKAGE + "/.MainActivity -a " + action);
+    }
+
+    private void ensureSystemServerCompiledIfX86() throws Exception {
+        // We only need to compile system_server on x86 Cuttlefish emulators where
+        // ART JIT is not supported. On ARM64 devices, method offsets exist by default,
+        // so we skip this expensive compilation and soft reboot entirely.
+        final boolean isCuttlefish = !CpuFeatures.isArm64(getDevice());
+        if (!isCuttlefish) {
+            return;
+        }
+        assumeTrue(
+                "Device must support adb root to compile system_server",
+                getDevice().enableAdbRoot());
+        if (sOriginalSystemServerCompilerFilter != null) {
+            return; // Already compiled in a previous test of this class run
+        }
+        ITestDevice device = getDevice();
+        final String originalFilter =
+                device.executeShellCommand("getprop dalvik.vm.systemservercompilerfilter").trim();
+        // We fallback to "speed-profile" if the original property key is unset (empty).
+        // This is because 'setprop' and 'odrefresh' shell commands require non-empty arguments
+        // to avoid syntax crashes during cleanup, and "speed-profile" is the standard default.
+        sOriginalSystemServerCompilerFilter =
+                originalFilter.isEmpty() ? "speed-profile" : originalFilter;
+        device.executeShellCommand("su root setprop dalvik.vm.systemservercompilerfilter speed");
+        device.executeShellCommand(
+                "su root /apex/com.android.art/bin/odrefresh "
+                        + "--system-server-compiler-filter=speed --force-compile");
+        // RATIONALE FOR SOFT REBOOT OVER COLD REBOOT:
+        // We deliberately perform a Zygote/userspace runtime soft reboot ("ctl.restart zygote")
+        // rather than a full cold device reboot ("adb reboot") for three critical reasons:
+        //
+        // 1. LATENCY: A full emulator/device kernel cold reboot on cloud presubmit pools
+        //    (like Treehugger) takes 1.5 to 3 minutes. A soft Zygote reboot takes only 10 to 15
+        //    seconds, achieving a >90% execution speedup crucial for developer productivity.
+        // 2. MINIMAL VIABLE ACTION: The target goal of this compilation phase is strictly
+        //    to discard the active class loader inside system_server and force the userspace JVM
+        //    to map in the newly AOT-compiled system server dex/oat files generated by
+        //    'odrefresh'. Restoring Zygote is entirely sufficient to reload the classloader;
+        //    cold-booting kernel-level drivers or native Unix daemons is entirely redundant.
+        // 3. ADB ROBUSTNESS: Cold reboots tear down remote guest virtual USB/ADB interfaces.
+        //    Establishing new ADB connections under heavily loaded cloud VMs is a frequent
+        //    source of flaky "DeviceNotAvailableException" errors. Soft reboots preserve the
+        //    guest OS kernel and 'adbd', ensuring highly stable test execution.
+        device.executeShellCommand("su root setprop dev.bootcomplete 0");
+        device.executeShellCommand("su root setprop ctl.restart zygote");
+
+        // RATIONALE FOR SYSTEM READINESS POLLING:
+        // TradeFed's built-in "device.waitForBootComplete()" queries the device's AOSP boot
+        // property ("sys.boot_completed").
+        //
+        // Because we soft rebooted Zygote, the Linux kernel stayed alive and "sys.boot_completed"
+        // remains at '1' from the initial boot. Under typical rules, "waitForBootComplete" would
+        // return instantly without waiting for the new userspace JVM runtime to actually start.
+        // Setting "dev.bootcomplete" to '0' acts as a custom wait target for older platforms,
+        // but we must implement a deterministic wait to ensure system_server has finished booting.
+        boolean success = device.waitForBootComplete(TimeUnit.MINUTES.toMillis(3));
+        assertWithMessage("Soft reboot didn't complete in 3m").that(success).isTrue();
+
+        // RATIONALE FOR OPTION B POLLING (Package Manager):
+        // Static sleeps (e.g. sleep(10000)) are a known anti-pattern; they waste
+        // time on fast systems and cause flaky failures on slowed systems under
+        // peak CPU contention.
+        //
+        // We poll system readiness using "pm path com.android.shell" to query the
+        // PackageManagerService (PMS). We choose this rather than broad "dumpsys
+        // package" or "dumpsys activity" checks to:
+        //
+        // 1. AVOID LARGE I/O OVERHEAD: Dumpsys commands print megabytes of text,
+        //    wasting guest/host I/O when polled frequently in a loop. PMS "path"
+        //    commands are extremely lightweight.
+        // 2. GENERAL RELIABILITY: PackageManagerService is the core database of
+        //    system_server. Nearly all background services rely on PMS for
+        //    permission, component, and package resolution during late boot phases.
+        //    If PMS binder IPC is responsive and successfully resolves the Shell
+        //    package path, it is a highly general indicator that the entire
+        //    SystemServer binder bus has settled and is ready to handle requests.
+        boolean servicesReady = false;
+        for (int i = 0; i < 30; i++) {
+            String output = device.executeShellCommand("pm path com.android.shell");
+            if (output != null && output.contains("package:")) {
+                servicesReady = true;
+                break;
+            }
+            RunUtil.getDefault().sleep(1000);
+        }
+        assertWithMessage(
+                        "PackageManagerService failed to become responsive within 30 seconds"
+                                + " after soft reboot")
+                .that(servicesReady)
+                .isTrue();
+    }
+
+    @AfterClassWithInfo
+    public static void afterClassWithInfo(TestInformation testInfo) throws Exception {
+        if (sOriginalSystemServerCompilerFilter != null) {
+            ITestDevice device = testInfo.getDevice();
+            assertWithMessage("Failed to enable adb root for cleanup")
+                    .that(device.enableAdbRoot())
+                    .isTrue();
+            device.executeShellCommand(
+                    "su root setprop dalvik.vm.systemservercompilerfilter "
+                            + sOriginalSystemServerCompilerFilter);
+            device.executeShellCommand(
+                    "su root /apex/com.android.art/bin/odrefresh "
+                            + "--system-server-compiler-filter="
+                            + sOriginalSystemServerCompilerFilter
+                            + " --force-compile");
+            device.executeShellCommand("su root setprop dev.bootcomplete 0");
+            device.executeShellCommand("su root setprop ctl.restart zygote");
+            device.waitForBootComplete(TimeUnit.MINUTES.toMillis(3));
+            sOriginalSystemServerCompilerFilter = null;
+        }
     }
 
     private int setupBitmapTest(String configName, int fieldNumber) throws Exception {
