@@ -251,6 +251,19 @@ static __always_inline __attribute__((unused)) int readStringFromArtStack(
 }
 
 /**
+ * readJavaStringFromArtStackAsBytes - Fetches a string reference from the stack for ART
+ * managed frames and resolves its content into a JavaStringBytes struct.
+ */
+static __always_inline __attribute__((unused)) int readJavaStringFromArtStackAsBytes(
+    struct pt_regs* ctx, uint32_t maxDataLength, int precedingArgsFrameOffset,
+    struct JavaStringBytes* dest) {
+  ptrResult res = readArtStackCompressedRef(ctx, precedingArgsFrameOffset);
+  if (res.error < 0) return res.error;
+  return readJavaStringAsBytes(res.ptr, maxDataLength, dest);
+}
+
+
+/**
  * getJitMethodStackFrame - Obtains stack base of the active JIT execution
  * frame.
  */

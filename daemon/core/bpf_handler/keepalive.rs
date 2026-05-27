@@ -4,9 +4,9 @@ use crate::{
     bpf_types::BpfMap,
     config_resolver::ResolvedTask,
     error::UprobeStatsErrorKind,
-    string::bytes_as_str,
+    string::java_string_bytes_as_string,
 };
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use log::debug;
 use std::collections::HashMap;
 use uprobestats_bpf_structs::KeepAliveEvent;
@@ -263,8 +263,8 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
         #[cfg(target_pointer_width = "32")]
         let timestamp_ns = timestamp_ns.into();
 
-        let package_name = bytes_as_str(&data.package_name)?;
-        let tag = bytes_as_str(&data.tag)?;
+        let package_name = java_string_bytes_as_string(&data.package_name)?;
+        let tag = java_string_bytes_as_string(&data.tag)?;
 
         if data.variant == VARIANT_ACQUIRE {
             let pkg_empty = package_name.is_empty();
@@ -358,7 +358,7 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
 mod tests {
     use super::*;
     use crate::{
-        atom::{test::TestAtomWriter, CodegenAtom},
+        atom::{CodegenAtom, test::TestAtomWriter},
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
     use std::{collections::HashSet, time::Duration};
@@ -374,14 +374,20 @@ mod tests {
         }
     }
 
-    fn c_str_arr<const N: usize>(s: &str) -> [libc::c_char; N] {
-        let mut arr = [0; N];
-        for (i, &b) in s.as_bytes().iter().enumerate() {
-            if i < N {
-                arr[i] = b as libc::c_char;
+    fn create_java_string_bytes(s: &str) -> uprobestats_bpf_structs::JavaStringBytes {
+        let bytes = s.as_bytes();
+        let mut data = [0i8; 128];
+        for (i, &b) in bytes.iter().enumerate() {
+            if i < 128 {
+                data[i] = b as i8;
             }
         }
-        arr
+        uprobestats_bpf_structs::JavaStringBytes {
+            encoding: 0,
+            length_bytes: bytes.len() as u32,
+            original_char_count: bytes.len() as u32,
+            data,
+        }
     }
 
     fn create_keep_alive_event(
@@ -400,8 +406,8 @@ mod tests {
             flags,
             timestamp_ns,
             lock_address,
-            tag: c_str_arr(tag),
-            package_name: c_str_arr(package_name),
+            tag: create_java_string_bytes(tag),
+            package_name: create_java_string_bytes(package_name),
         }
     }
 

@@ -35,19 +35,19 @@ int uprobe_acquire_wake_lock_internal(struct pt_regs *ctx) {
   output->flags = (int32_t)getArg64(ctx, 4).val;
 
   int ret = 0;
-  ret = readStringArg(ctx, MAX_STRING_LENGTH, 5, output->tag);
+  ret = readJavaStringArgAsBytes(ctx, MAX_STRING_LENGTH, 5, &output->tag);
   if (ret < 0)
     goto out;
 
 #if defined(__TARGET_ARCH_arm64)
   // On ARM64 (8 argument registers), package_name (Index 6) fits in register X5 (PARM7).
-  ret = readStringArg(ctx, MAX_STRING_LENGTH, 6, output->package_name);
+  ret = readJavaStringArgAsBytes(ctx, MAX_STRING_LENGTH, 6, &output->package_name);
 #elif defined(__TARGET_ARCH_x86)
   // On x86_64 (6 argument registers), package_name (Index 6) spills to the stack.
   // Preceding it are: Method* (8 bytes) + 5 Java args (this, lock, displayId, flags, tag)
   // each taking a 4-byte slot in the packed ART frame (5 * 4 = 20 bytes).
   // ART frame offset: 8 + 20 = 28 bytes.
-  ret = readStringFromArtStack(ctx, MAX_STRING_LENGTH, 28, output->package_name);
+  ret = readJavaStringFromArtStackAsBytes(ctx, MAX_STRING_LENGTH, 28, &output->package_name);
 #endif
   if (ret < 0)
     goto out;
@@ -83,8 +83,14 @@ int uprobe_release_wake_lock_internal(struct pt_regs *ctx) {
 
   // Other fields are not available in releaseWakeLockInternal args
   output->uid = 0;
-  output->tag[0] = '\0';
-  output->package_name[0] = '\0';
+  output->tag.encoding = 0;
+  output->tag.length_bytes = 0;
+  output->tag.original_char_count = 0;
+  output->tag.data[0] = '\0';
+  output->package_name.encoding = 0;
+  output->package_name.length_bytes = 0;
+  output->package_name.original_char_count = 0;
+  output->package_name.data[0] = '\0';
 
   output->lock_address = (uint64_t)getArg64(ctx, 2).val;
   output->error_code = 0;

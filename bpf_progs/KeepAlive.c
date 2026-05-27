@@ -23,6 +23,7 @@
 #include <string.h>
 #include <uprobestats_bpf_fns.h>
 #include <uprobestats_bpf_structs.h>
+#include <uprobestats_string_helpers.h>
 
 DEFINE_BPF_RINGBUF_EXT(output_buf, struct KeepAliveEvent, 4096, AID_UPROBESTATS,
                        AID_UPROBESTATS, 0600, "", "", PRIVATE,
@@ -43,12 +44,13 @@ DEFINE_BPF_PROG("uprobe/acquire_wake_lock_internal", AID_UPROBESTATS,
   int32_t flags = (int32_t)ctx->regs[4];
   output->flags = flags;
 
-  int ret = 0;
-  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 3, output->tag);
+  void* tag_ptr = (void*)ctx->regs[2 + 3]; // position 3 -> regs[5]
+  int ret = readJavaStringAsBytes(tag_ptr, MAX_STRING_LENGTH, &output->tag);
   if (ret < 0)
     goto out;
 
-  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 4, output->package_name);
+  void* package_ptr = (void*)ctx->regs[2 + 4]; // position 4 -> regs[6]
+  ret = readJavaStringAsBytes(package_ptr, MAX_STRING_LENGTH, &output->package_name);
   if (ret < 0)
     goto out;
 
@@ -88,8 +90,14 @@ DEFINE_BPF_PROG("uprobe/release_wake_lock_internal", AID_UPROBESTATS,
 
   // Other fields are not available in releaseWakeLockInternal args
   output->uid = 0;
-  output->tag[0] = '\0';
-  output->package_name[0] = '\0';
+  output->tag.encoding = 0;
+  output->tag.length_bytes = 0;
+  output->tag.original_char_count = 0;
+  output->tag.data[0] = '\0';
+  output->package_name.encoding = 0;
+  output->package_name.length_bytes = 0;
+  output->package_name.original_char_count = 0;
+  output->package_name.data[0] = '\0';
 
   output->lock_address = (uint64_t)ctx->regs[2];
   output->error_code = 0;
