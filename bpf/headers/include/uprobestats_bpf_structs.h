@@ -177,8 +177,8 @@ struct AccessibilityEvent {
   int error_code;
   unsigned long timestamp_ns;
   int variant; // 1 == runtime permission grant, 2 == a11y service connection
-  char package_name[MAX_STRING_LENGTH]; // runtime permission grant
-  char permission_name[MAX_STRING_LENGTH]; // runtime permission grant
+  struct JavaStringBytes package_name; // runtime permission grant
+  struct JavaStringBytes permission_name; // runtime permission grant
   int uid; // a11y service connection
   int code; // a11y service connection
 };

@@ -32,9 +32,9 @@ int uprobe_grant_runtime_permission(struct pt_regs* ctx) {
   output->variant = 1;
   output->timestamp_ns = bpf_ktime_get_ns();
 
-  int ret = readStringArg(ctx, 64, 2, output->package_name);
+  int ret = readJavaStringArgAsBytes(ctx, 64, 2, &output->package_name);
   if (ret >= 0) {
-    ret = readStringArg(ctx, 64, 3, output->permission_name);
+    ret = readJavaStringArgAsBytes(ctx, 64, 3, &output->permission_name);
   }
   output->error_code = ret;
 

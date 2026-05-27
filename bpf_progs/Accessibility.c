@@ -23,6 +23,7 @@
 #include <string.h>
 #include <uprobestats_bpf_fns.h>
 #include <uprobestats_bpf_structs.h>
+#include <uprobestats_string_helpers.h>
 
 DEFINE_BPF_RINGBUF_EXT(output_buf, struct AccessibilityEvent, 4096,
                        AID_UPROBESTATS, AID_UPROBESTATS, 0600, "", "", PRIVATE,
@@ -42,12 +43,13 @@ DEFINE_BPF_PROG("uprobe/grant_runtime_permission", AID_UPROBESTATS,
   output->variant = 1;
   output->timestamp_ns = bpf_ktime_get_ns();
 
-  int ret = 0;
-  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 0, output->package_name);
+  void* package_ptr = (void*)ctx->regs[2];
+  int ret = readJavaStringAsBytes(package_ptr, MAX_STRING_LENGTH, &output->package_name);
   if (ret < 0)
     goto out;
 
-  ret = recordStringArg(ctx, MAX_STRING_LENGTH, 1, output->permission_name);
+  void* permission_ptr = (void*)ctx->regs[3];
+  ret = readJavaStringAsBytes(permission_ptr, MAX_STRING_LENGTH, &output->permission_name);
 
 out:
   output->error_code = ret;

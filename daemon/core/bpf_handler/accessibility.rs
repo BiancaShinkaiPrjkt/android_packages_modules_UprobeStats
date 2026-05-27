@@ -4,7 +4,7 @@ use crate::{
     bpf_types::BpfMap,
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
-    string::bytes_as_nonempty_str,
+    string::java_string_bytes_as_string,
 };
 use anyhow::{Result, anyhow, bail};
 use log::{debug, trace};
@@ -113,8 +113,16 @@ fn handle_permission_grant_event<B: UprobeStatsBridgeService>(
     timestamp_ns: u64,
 ) -> Result<Option<Event>> {
     // permission grant event
-    let package_name = bytes_as_nonempty_str(&data.package_name)?;
-    let permission_name = bytes_as_nonempty_str(&data.permission_name)?;
+    let package_name_cow = java_string_bytes_as_string(&data.package_name)?;
+    let package_name = package_name_cow.as_ref();
+    if package_name.is_empty() {
+        bail!("Expected non-empty package name");
+    }
+    let permission_name_cow = java_string_bytes_as_string(&data.permission_name)?;
+    let permission_name = permission_name_cow.as_ref();
+    if permission_name.is_empty() {
+        bail!("Expected non-empty permission name");
+    }
 
     trace!("package_name={package_name}, permission_name={permission_name}");
 
@@ -295,7 +303,6 @@ mod test {
     use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::{
         self, IUprobeStatsBridgeService::MockIUprobeStatsBridgeService,
     };
-    use zerocopy::FromBytes;
 
     const TEST_PACKAGE_NAME: &str = "pkg.name";
     const TEST_PERMISSION_NAME: &str = "android.permission.A";
@@ -329,30 +336,36 @@ mod test {
         (handler, task)
     }
 
+    fn create_java_string_bytes(s: &str) -> uprobestats_bpf_structs::JavaStringBytes {
+        let bytes = s.as_bytes();
+        let mut data = [0i8; 128];
+        for (i, &b) in bytes.iter().enumerate() {
+            if i < 128 {
+                data[i] = b as i8;
+            }
+        }
+        uprobestats_bpf_structs::JavaStringBytes {
+            encoding: 0,
+            length_bytes: bytes.len() as u32,
+            original_char_count: bytes.len() as u32,
+            data,
+        }
+    }
+
     fn create_permission_event(
         pkg_name: &str,
         perm_name: &str,
         timestamp: Duration,
     ) -> AccessibilityEvent {
-        let mut permission_event = AccessibilityEvent {
+        AccessibilityEvent {
             error_code: 0,
             variant: 1,
             timestamp_ns: timestamp.as_nanos().try_into().unwrap(),
             uid: 0,
             code: 0,
-            package_name: [0; 128],
-            permission_name: [0; 128],
-        };
-
-        let pkg_name: &[libc::c_char] = FromBytes::ref_from_bytes(pkg_name.as_bytes())
-            .expect("Always valid to convert [u8] to [i8].");
-        permission_event.package_name[..pkg_name.len()].copy_from_slice(pkg_name);
-
-        let perm_name: &[libc::c_char] = FromBytes::ref_from_bytes(perm_name.as_bytes())
-            .expect("Always valid to convert [u8] to [i8].");
-        permission_event.permission_name[..perm_name.len()].copy_from_slice(perm_name);
-
-        permission_event
+            package_name: create_java_string_bytes(pkg_name),
+            permission_name: create_java_string_bytes(perm_name),
+        }
     }
 
     fn create_a11y_event(uid: i32, code: i32, timestamp: Duration) -> AccessibilityEvent {
@@ -362,8 +375,8 @@ mod test {
             uid,
             code,
             timestamp_ns: timestamp.as_nanos().try_into().unwrap(),
-            package_name: [0; 128],
-            permission_name: [0; 128],
+            package_name: create_java_string_bytes(""),
+            permission_name: create_java_string_bytes(""),
         }
     }
 
@@ -887,8 +900,8 @@ mod test {
                 uid: 0,
                 code: 0,
                 timestamp_ns: 0,
-                package_name: [0; 128],
-                permission_name: [0; 128],
+                package_name: create_java_string_bytes(""),
+                permission_name: create_java_string_bytes(""),
             },
         );
 
