@@ -10,6 +10,13 @@ flag {
 }
 
 flag {
+    name: "generic_instrumentation"
+    namespace: "responsible_apis"
+    description: "Whether to enable fully configurable / generic BPF instrumentation"
+    bug: "408255588"
+}
+
+flag {
     name: "keepalive_wakelock_abuse"
     namespace: "responsible_apis"
     description: "Whether to enable detection of keepalive wakelock abuse"
