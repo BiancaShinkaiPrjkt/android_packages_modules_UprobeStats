@@ -1,8 +1,8 @@
 //! UProbestats executable.
-use anyhow::{anyhow, Result};
-use atrace::{atrace_begin, atrace_end, AtraceTag};
-use binder::{register_lazy_service, BinderFeatures, ProcessState};
-use log::{error, trace, LevelFilter};
+use anyhow::{Result, anyhow};
+use atrace::{AtraceTag, atrace_begin, atrace_end};
+use binder::{BinderFeatures, ProcessState, register_lazy_service};
+use log::{LevelFilter, error, trace};
 use rustutils::android::system_properties;
 use std::sync::Arc;
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 use uprobestats_android::{
     is_at_least_cinnamon_bun, is_user_build, task,
-    uprobestats_service::{UprobeStatsService, UPROBESTATS_SERVICE_NAME},
+    uprobestats_service::{UPROBESTATS_SERVICE_NAME, UprobeStatsService},
 };
 use uprobestats_android_statsd::CodegenAtomWriter;
 use uprobestats_core::atom::{AtomWriter, CodegenAtom, UprobeStatsInvocationType};
@@ -72,7 +72,7 @@ fn handle_tasks() -> Result<()> {
         })?;
 
         return Ok(());
-    };
+    }
 
     let service = BnUprobeStatsService::new_binder(
         UprobeStatsService::new(state.clone()),

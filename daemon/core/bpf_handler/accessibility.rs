@@ -22,6 +22,16 @@ pub struct AccessibilityHandler<A, B> {
 
 const A11Y_EVENT_WINDOW: Duration = Duration::from_secs(10);
 const ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT: u32 = 1217;
+const ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE: u32 = 1360;
+
+#[derive(Copy, Clone)]
+// Binder transaction codes correspond to method positions
+// in IAccessibilityServiceConnection.aidl.
+enum ScreenshotSourceAction {
+    TakeScreenshot = 37,
+    TakeScreenshotOfWindow = 38,
+    GlobalActionTakeScreenshot = 9,
+}
 
 // SAFETY: `AccessibilityEvent` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
@@ -36,14 +46,55 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
         }
         let timestamp_ns = data.timestamp_ns;
         #[cfg(target_pointer_width = "32")]
-        let timestamp_ns = timestamp_ns.into();
+        let timestamp_ns: u64 = timestamp_ns.into();
         let variant = data.variant;
         trace!("variant={variant}, timestamp_ns={timestamp_ns}");
+        let is_direct_screenshot = variant == 2
+            && (data.code == ScreenshotSourceAction::TakeScreenshot as i32
+                || data.code == ScreenshotSourceAction::TakeScreenshotOfWindow as i32);
+
+        if is_direct_screenshot {
+            let action_val =
+                if data.code == ScreenshotSourceAction::TakeScreenshot as i32 { 1 } else { 2 };
+            let atom = UnstructuredAtom {
+                atom_id: ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE,
+                fields: vec![
+                    Field::new_with_annotation(
+                        Value::Int32(data.uid),
+                        FieldAnnotation::IsUid(true),
+                    ),
+                    Field::new(Value::Int32(action_val)),
+                    Field::new(Value::Int64(timestamp_ns.try_into()?)),
+                ],
+            };
+            self.writer.write(atom);
+        }
+
+        let is_global_action_screenshot =
+            variant == 3 && data.code == ScreenshotSourceAction::GlobalActionTakeScreenshot as i32;
+
+        if is_global_action_screenshot {
+            let atom = UnstructuredAtom {
+                atom_id: ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE,
+                fields: vec![
+                    Field::new_with_annotation(
+                        Value::Int32(data.uid),
+                        FieldAnnotation::IsUid(true),
+                    ),
+                    Field::new(Value::Int32(3)), // 3 maps to SCREENSHOT_ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT
+                    Field::new(Value::Int64(timestamp_ns.try_into()?)),
+                ],
+            };
+            self.writer.write(atom);
+        }
 
         let event: Result<Option<Event>> = if data.variant == 1 {
             handle_permission_grant_event(&mut self.bridge_service, data, timestamp_ns)
         } else if data.variant == 2 {
             handle_a11y_event(&mut self.bridge_service, data, timestamp_ns)
+        } else if data.variant == 3 {
+            // TODO(b/517648689).
+            Ok(None)
         } else {
             bail!("Invalid variant: {variant}")
         };
@@ -1034,6 +1085,85 @@ mod test {
         let data = create_permission_event(TEST_PACKAGE_NAME, "", Duration::from_secs(1));
         assert!(handler.on_item(&task, &data).is_err());
 
+        Ok(())
+    }
+
+    #[test]
+    fn take_screenshot_reported_for_code_37() -> Result<()> {
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
+        let a11y_timestamp = Duration::from_millis(50);
+        let a11y_code = ScreenshotSourceAction::TakeScreenshot as i32;
+        expect_enqueue_a11y_event(&mut mock_bridge, TEST_UID, a11y_timestamp, a11y_code);
+
+        let (mut handler, task) = setup_handler_and_task(mock_bridge);
+        handler.on_item(&task, &create_a11y_event(TEST_UID, a11y_code, a11y_timestamp))?;
+        handler.on_finished()?;
+
+        assert_eq!(handler.writer.written.len(), 1);
+        let atom = handler.writer.written[0].clone();
+
+        let expected = UnstructuredAtom {
+            atom_id: ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE,
+            fields: vec![
+                Field::new_with_annotation(Value::Int32(TEST_UID), FieldAnnotation::IsUid(true)),
+                Field::new(Value::Int32(1)),
+                Field::new(Value::Int64(a11y_timestamp.as_nanos().try_into()?)),
+            ],
+        };
+        assert_eq!(atom, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn take_screenshot_of_window_reported_for_code_38() -> Result<()> {
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
+        let a11y_timestamp = Duration::from_millis(50);
+        let a11y_code = ScreenshotSourceAction::TakeScreenshotOfWindow as i32;
+        expect_enqueue_a11y_event(&mut mock_bridge, TEST_UID, a11y_timestamp, a11y_code);
+
+        let (mut handler, task) = setup_handler_and_task(mock_bridge);
+        handler.on_item(&task, &create_a11y_event(TEST_UID, a11y_code, a11y_timestamp))?;
+        handler.on_finished()?;
+
+        assert_eq!(handler.writer.written.len(), 1);
+        let atom = handler.writer.written[0].clone();
+
+        let expected = UnstructuredAtom {
+            atom_id: ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE,
+            fields: vec![
+                Field::new_with_annotation(Value::Int32(TEST_UID), FieldAnnotation::IsUid(true)),
+                Field::new(Value::Int32(2)),
+                Field::new(Value::Int64(a11y_timestamp.as_nanos().try_into()?)),
+            ],
+        };
+        assert_eq!(atom, expected);
+        Ok(())
+    }
+    #[test]
+    fn perform_global_action_reported_for_variant_3() -> Result<()> {
+        let mock_bridge = MockIUprobeStatsBridgeService::new();
+        let a11y_timestamp = Duration::from_millis(50);
+        let a11y_code = ScreenshotSourceAction::GlobalActionTakeScreenshot as i32;
+
+        let (mut handler, task) = setup_handler_and_task(mock_bridge);
+        let mut data = create_a11y_event(TEST_UID, a11y_code, a11y_timestamp);
+        data.variant = 3;
+
+        handler.on_item(&task, &data)?;
+        handler.on_finished()?;
+
+        assert_eq!(handler.writer.written.len(), 1);
+        let atom = handler.writer.written[0].clone();
+
+        let expected = UnstructuredAtom {
+            atom_id: ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE,
+            fields: vec![
+                Field::new_with_annotation(Value::Int32(TEST_UID), FieldAnnotation::IsUid(true)),
+                Field::new(Value::Int32(3)), // 3 maps to SCREENSHOT_ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT
+                Field::new(Value::Int64(a11y_timestamp.as_nanos().try_into()?)),
+            ],
+        };
+        assert_eq!(atom, expected);
         Ok(())
     }
 }

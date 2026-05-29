@@ -417,6 +417,9 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         | BpfProgram::AccessibilityGrantRuntimePermission => {
             uprobestats_flags_rust::a11y_runtime_permission()
         }
+        BpfProgram::AccessibilityPerformGlobalAction => {
+            uprobestats_flags_rust::screenshot_abuse_tracking()
+        }
         BpfProgram::KeepAliveAcquireWakeLockInternal
         | BpfProgram::KeepAliveReleaseWakeLockInternal => {
             uprobestats_flags_rust::keepalive_wakelock_abuse()
@@ -445,7 +448,10 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
                 || uprobestats_mainline_flags_rust::enable_bitmap_scaled_instrumentation()
         }
         BpfMap::BinderOutputBuf => uprobestats_mainline_flags_rust::enable_binder_transaction(),
-        BpfMap::AccessibilityOutputBuf => uprobestats_flags_rust::a11y_runtime_permission(),
+        BpfMap::AccessibilityOutputBuf => {
+            uprobestats_flags_rust::a11y_runtime_permission()
+                || uprobestats_flags_rust::screenshot_abuse_tracking()
+        }
         BpfMap::KeepAliveOutputBuf => uprobestats_flags_rust::keepalive_wakelock_abuse(),
         BpfMap::NfcTransceiveOutputBuf => uprobestats_flags_rust::nfc_transceive(),
         BpfMap::ProcessManagementOutputBuf

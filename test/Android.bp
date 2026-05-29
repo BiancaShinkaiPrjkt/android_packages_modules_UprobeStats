@@ -34,6 +34,7 @@ java_test_host {
         "flag-junit-host",
         "art_flags_uprobestats_java_lib",
         "uprobestats_mainline_flags_java_lib_test_host",
+        "uprobestats_flags_java_lib_test_host",
     ],
     test_suites: [
         "general-tests",
