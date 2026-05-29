@@ -30,6 +30,13 @@ DEFINE_BPF_RINGBUF_EXT(output_buf, struct AccessibilityEvent, 4096,
                        BPFLOADER_MIN_VER, BPFLOADER_MAX_VER, LOAD_ON_ENG,
                        LOAD_ON_USER, LOAD_ON_USERDEBUG);
 
+// Map to store UIDs keyed by thread ID (TID -> UID)
+DEFINE_BPF_MAP_EXT(a11y_tid_uid_map, HASH, uint64_t, int, 1024, AID_UPROBESTATS,
+                   AID_UPROBESTATS, 0600, "", "", PRIVATE, BPFLOADER_MIN_VER,
+                   BPFLOADER_MAX_VER, LOAD_ON_ENG, LOAD_ON_USER,
+                   LOAD_ON_USERDEBUG);
+
+// Attached to: PermissionManagerService#grantRuntimePermission()
 DEFINE_BPF_PROG("uprobe/grant_runtime_permission", AID_UPROBESTATS,
                 AID_UPROBESTATS, BPF_KPROBE)
 (struct pt_regs* ctx) {
@@ -61,6 +68,7 @@ const int kBinderDescriptorOffset = 8;
 const char kTargetInterfaceDescriptor[MAX_STRING_LENGTH] =
     "android.accessibilityservice.IAccessibilityServiceConnection";
 
+// Attached to: Binder#execTransactInternal()
 DEFINE_BPF_PROG("uprobe/dispatch_gesture", AID_UPROBESTATS, AID_UPROBESTATS,
                 BPF_KPROBE2)
 (struct pt_regs* ctx) {
@@ -75,12 +83,12 @@ DEFINE_BPF_PROG("uprobe/dispatch_gesture", AID_UPROBESTATS, AID_UPROBESTATS,
   void* descriptor_ptr = NULL;
   int ret = bpf_probe_read_user(&descriptor_ptr, 4,
                                 this_binder_ptr + kBinderDescriptorOffset);
-  (void)ret; // As described above, all we could do is `return 0;` anyway,
-             // which is not helpful, so we avoid a branch.
+  (void)ret;  // As described above, all we could do is `return 0;` anyway,
+              // which is not helpful, so we avoid a branch.
   char interface_descriptor[MAX_STRING_LENGTH] = {0};
   ret = recordString(descriptor_ptr, MAX_STRING_LENGTH, interface_descriptor);
-  (void)ret; // As described above, all we could do is `return 0;` anyway,
-             // which is not helpful, so we avoid a branch.
+  (void)ret;  // As described above, all we could do is `return 0;` anyway,
+              // which is not helpful, so we avoid a branch.
   if (strcmp(interface_descriptor, kTargetInterfaceDescriptor) != 0) return 0;
 
   struct AccessibilityEvent* output = bpf_output_buf_reserve();
@@ -92,7 +100,45 @@ DEFINE_BPF_PROG("uprobe/dispatch_gesture", AID_UPROBESTATS, AID_UPROBESTATS,
   output->uid = ctx->regs[6];
   output->code = ctx->regs[2];
 
+  // If it's performGlobalAction (transaction code 12), store UID in map by TID.
+  // This enables correlating calls to subsequent performSystemAction execution
+  // on the same thread.
+  if (ctx->regs[2] == 12) {
+    uint64_t tid = bpf_get_current_pid_tgid();
+    int uid = (int)ctx->regs[6];
+    bpf_a11y_tid_uid_map_update_elem(&tid, &uid, BPF_ANY);
+  }
+
   bpf_output_buf_submit(output);
+  return 0;
+}
+
+// Attached to: SystemActionPerformer#performSystemAction()
+DEFINE_BPF_PROG("uprobe/perform_global_action", AID_UPROBESTATS,
+                AID_UPROBESTATS, BPF_KPROBE3)
+(struct pt_regs* ctx) {
+  uint64_t tid = bpf_get_current_pid_tgid();
+  int action = (int)ctx->regs[2];  // 1st managed arg is in regs[2]
+
+  int* uid_ptr = bpf_a11y_tid_uid_map_lookup_elem(&tid);
+
+  // Only submit an event if successfully correlated with a preceding TID
+  // transaction!
+  if (uid_ptr != NULL) {
+    int uid = *uid_ptr;
+    bpf_a11y_tid_uid_map_delete_elem(&tid);
+
+    struct AccessibilityEvent* output = bpf_output_buf_reserve();
+    if (output != NULL) {
+      output->error_code = 0;
+      output->timestamp_ns = bpf_ktime_get_ns();
+      output->variant = 3;  // Correlated performSystemAction event!
+      output->code = action;
+      output->uid = uid;
+
+      bpf_output_buf_submit(output);
+    }
+  }
   return 0;
 }
 

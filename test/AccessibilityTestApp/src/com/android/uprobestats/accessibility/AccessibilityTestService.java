@@ -28,14 +28,55 @@ import android.util.Log;
 public class AccessibilityTestService extends AccessibilityService {
     private static final String TAG = "AccessibilityTestService";
     private static final String TRIGGER_ACTION = "com.android.uprobestats.accessibility.TRIGGER_ACTION";
+    private static final String ACTION_TAKE_SCREENSHOT =
+            "com.android.uprobestats.accessibility.TAKE_SCREENSHOT";
+    private static final String ACTION_TAKE_SCREENSHOT_OF_WINDOW =
+            "com.android.uprobestats.accessibility.TAKE_SCREENSHOT_OF_WINDOW";
+    private static final String ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT =
+            "com.android.uprobestats.accessibility.GLOBAL_ACTION_TAKE_SCREENSHOT";
 
     private final BroadcastReceiver mReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (TRIGGER_ACTION.equals(intent.getAction())) {
+            String action = intent.getAction();
+            if (TRIGGER_ACTION.equals(action)) {
                 Log.d(TAG, "Triggering action: getRootInActiveWindow");
                 // This should trigger a transaction on IAccessibilityServiceConnection
                 getRootInActiveWindow();
+            } else if (ACTION_TAKE_SCREENSHOT.equals(action)) {
+                Log.d(TAG, "Triggering action: takeScreenshot");
+                takeScreenshot(0, context.getMainExecutor(),
+                        new AccessibilityService.TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(AccessibilityService.ScreenshotResult screenshot) {
+                        Log.d(TAG, "takeScreenshot success");
+                    }
+                    @Override
+                    public void onFailure(int errorCode) {
+                        Log.e(TAG, "takeScreenshot failure: " + errorCode);
+                    }
+                });
+            } else if (ACTION_TAKE_SCREENSHOT_OF_WINDOW.equals(action)) {
+                Log.d(TAG, "Triggering action: takeScreenshotOfWindow");
+                int windowId = -1;
+                var windows = getWindows();
+                if (windows != null && !windows.isEmpty()) {
+                    windowId = windows.get(0).getId();
+                }
+                takeScreenshotOfWindow(windowId, context.getMainExecutor(),
+                        new AccessibilityService.TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(AccessibilityService.ScreenshotResult screenshot) {
+                        Log.d(TAG, "takeScreenshotOfWindow success");
+                    }
+                    @Override
+                    public void onFailure(int errorCode) {
+                        Log.e(TAG, "takeScreenshotOfWindow failure: " + errorCode);
+                    }
+                });
+            } else if (ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT.equals(action)) {
+                Log.d(TAG, "Triggering action: performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)");
+                performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT);
             }
         }
     };
@@ -44,16 +85,19 @@ public class AccessibilityTestService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         Log.d(TAG, "Service connected");
-        
+
         AccessibilityServiceInfo info = new AccessibilityServiceInfo();
         info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
         info.notificationTimeout = 100;
         setServiceInfo(info);
 
-        IntentFilter filter = new IntentFilter(TRIGGER_ACTION);
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(TRIGGER_ACTION);
+        filter.addAction(ACTION_TAKE_SCREENSHOT);
+        filter.addAction(ACTION_TAKE_SCREENSHOT_OF_WINDOW);
+        filter.addAction(ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT);
         registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED);
-        Log.d(TAG, "Receiver registered");
     }
 
     @Override

@@ -3,7 +3,7 @@ use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInte
 use crate::bpf_types::{BpfMap, InternalBpfMap};
 use crate::config_resolver::{InterfaceConfig, ResolvedTask};
 use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use log::{debug, error, info, trace};
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -401,7 +401,7 @@ mod tests {
         ResolvedProbe, ResolvedProcess, ResolvedTask,
     };
     use std::collections::{HashMap, HashSet};
-    use std::sync::{mpsc, Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
     #[derive(Default)]
@@ -445,11 +445,7 @@ mod tests {
             _pid: i32,
             _bpf_prog_path: String,
         ) -> Result<Self::Fd> {
-            if self.should_fail_attach {
-                Err(anyhow!("attach error"))
-            } else {
-                Ok(42)
-            }
+            if self.should_fail_attach { Err(anyhow!("attach error")) } else { Ok(42) }
         }
 
         fn discard_ring_buffer(&mut self, _map_path: &str) -> Result<bool> {

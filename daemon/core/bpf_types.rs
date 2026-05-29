@@ -1,5 +1,5 @@
 //! Core types for BPF programs and maps.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 macro_rules! bpf_sysfs_file {
     ($(#[$attr:meta])* $filename:ident) => {
@@ -20,6 +20,7 @@ macro_rules! bpf_sysfs_file {
 
 bpf_sysfs_file!(prog_Accessibility_uprobe_grant_runtime_permission);
 bpf_sysfs_file!(prog_Accessibility_uprobe_dispatch_gesture);
+bpf_sysfs_file!(prog_Accessibility_uprobe_perform_global_action);
 #[cfg(feature = "art-test")]
 bpf_sysfs_file!(prog_ArtTest_uprobe_update_device_idle_temp_allowlist);
 #[cfg(feature = "art-test")]
@@ -72,6 +73,8 @@ pub enum BpfProgram {
     AccessibilityGrantRuntimePermission,
     /// Tracks dispatching gestures for accessibility.
     AccessibilityDispatchGesture,
+    /// Tracks performing global actions for accessibility.
+    AccessibilityPerformGlobalAction,
     /// ArtTest.c
     /// Art test for update device idle temp allowlist.
     #[cfg(feature = "art-test")]
@@ -126,6 +129,9 @@ impl BpfProgram {
                 PROG_ACCESSIBILITY_UPROBE_GRANT_RUNTIME_PERMISSION_PATH
             }
             Self::AccessibilityDispatchGesture => PROG_ACCESSIBILITY_UPROBE_DISPATCH_GESTURE_PATH,
+            Self::AccessibilityPerformGlobalAction => {
+                PROG_ACCESSIBILITY_UPROBE_PERFORM_GLOBAL_ACTION_PATH
+            }
             #[cfg(feature = "art-test")]
             Self::ArtTestStartActivityAsUser => PROG_ART_TEST_UPROBE_START_ACTIVITY_AS_USER_PATH,
             #[cfg(feature = "art-test")]
@@ -184,6 +190,9 @@ impl BpfProgram {
             }
             PROG_ACCESSIBILITY_UPROBE_DISPATCH_GESTURE_FILENAME => {
                 Self::AccessibilityDispatchGesture
+            }
+            PROG_ACCESSIBILITY_UPROBE_PERFORM_GLOBAL_ACTION_FILENAME => {
+                Self::AccessibilityPerformGlobalAction
             }
             #[cfg(feature = "art-test")]
             PROG_ART_TEST_UPROBE_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_FILENAME => {

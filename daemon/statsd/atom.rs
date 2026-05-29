@@ -49,6 +49,7 @@ fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::Bpf
         }
         BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
         BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
+        BpfProgram::AccessibilityPerformGlobalAction => ProgAccessibilityUprobePerformGlobalAction,
         // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
         // Keep the compiler happy until we can delete them.
         BpfProgram::ProcessManagementSetUidTempAllowlistState
@@ -132,6 +133,7 @@ fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram 
         }
         BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
         BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
+        BpfProgram::AccessibilityPerformGlobalAction => ProgAccessibilityUprobePerformGlobalAction,
         // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
         // Keep the compiler happy until we can delete them.
         BpfProgram::ProcessManagementSetUidTempAllowlistState

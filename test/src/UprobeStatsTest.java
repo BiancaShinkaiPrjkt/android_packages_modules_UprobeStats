@@ -20,6 +20,7 @@ import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BINDER_TRANSA
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SCALED_INSTRUMENTATION;
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SNAPSHOT;
 import static android.uprobestats.mainline.flags.Flags.FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES;
+import static com.android.uprobestats.flags.Flags.FLAG_SCREENSHOT_ABUSE_TRACKING;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
@@ -616,6 +617,74 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         reported.getPermissionName().equals("android.permission.CAMERA")
                                 && reported.getPrecedingAccessibilityServiceConnectionCodeCount()
                                         > 0);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_SCREENSHOT_ABUSE_TRACKING)
+    public void accessibilityScreenshotTransactions() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        ensureSystemServerCompiledIfX86();
+
+        final String testAppPackage = "com.android.uprobestats.accessibility";
+        final String actionTakeScreenshot = testAppPackage + ".TAKE_SCREENSHOT";
+        final String actionTakeScreenshotOfWindow = testAppPackage + ".TAKE_SCREENSHOT_OF_WINDOW";
+        final String actionGlobalAction = testAppPackage + ".GLOBAL_ACTION_TAKE_SCREENSHOT";
+
+        // Enable accessibility service for the test app
+        getDevice()
+                .executeShellCommand(
+                        "settings put secure enabled_accessibility_services "
+                                + testAppPackage
+                                + "/.AccessibilityTestService");
+        getDevice().executeShellCommand("settings put secure accessibility_enabled 1");
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                "screenshot.textproto",
+                UprobestatsExtensionAtoms
+                        .TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE_REPORTED_FIELD_NUMBER);
+
+        // Wait for BPF to attach
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_ACCESSIBILITY_SERVICE_CONNECTION);
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_PERFORM_GLOBAL_ACTION);
+
+        // Trigger 1: Take Screenshot (Direct)
+        getDevice().executeShellCommand("am broadcast -a " + actionTakeScreenshot);
+
+        // Verify 1
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.takeScreenshotByAccessibilityServiceReported,
+                reported -> reported.getAction()
+                        == TakeScreenshotByAccessibilityServiceReported.ScreenshotAction
+                                .SCREENSHOT_ACTION_TAKE_SCREENSHOT);
+
+        // Trigger 2: Take Screenshot of Window
+        getDevice().executeShellCommand("am broadcast -a " + actionTakeScreenshotOfWindow);
+
+        // Verify 2
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.takeScreenshotByAccessibilityServiceReported,
+                reported -> reported.getAction()
+                        == TakeScreenshotByAccessibilityServiceReported.ScreenshotAction
+                                .SCREENSHOT_ACTION_TAKE_SCREENSHOT_OF_WINDOW);
+
+        // Trigger 3: Global Action Take Screenshot
+        getDevice().executeShellCommand("am broadcast -a " + actionGlobalAction);
+
+        // Verify 3
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.takeScreenshotByAccessibilityServiceReported,
+                reported -> reported.getAction()
+                        == TakeScreenshotByAccessibilityServiceReported.ScreenshotAction
+                                .SCREENSHOT_ACTION_GLOBAL_ACTION_TAKE_SCREENSHOT);
+
+        // Assert self metrics reported
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_ACCESSIBILITY_UPROBE_ACCESSIBILITY_SERVICE_CONNECTION,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_ACCESSIBILITY_OUTPUT_BUF);
     }
 
     @Test

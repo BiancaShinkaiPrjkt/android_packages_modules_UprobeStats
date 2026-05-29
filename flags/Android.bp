@@ -69,6 +69,18 @@ java_aconfig_library {
     ],
 }
 
+java_aconfig_library {
+    name: "uprobestats_flags_java_lib_test_host",
+    aconfig_declarations: "uprobestats_flags",
+    sdk_version: "current",
+    host_supported: true,
+    mode: "test",
+    visibility: [
+        "//cts/hostsidetests/statsdatom:__subpackages__",
+        "//packages/modules/UprobeStats:__subpackages__",
+    ],
+}
+
 rust_aconfig_library {
     name: "libuprobestats_mainline_flags_rust",
     crate_name: "uprobestats_mainline_flags_rust",
