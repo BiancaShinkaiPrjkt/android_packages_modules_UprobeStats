@@ -887,6 +887,17 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 .isTrue();
     }
 
+    @BeforeClassWithInfo
+    public static void beforeClassWithInfo(TestInformation testInfo) throws Exception {
+        ITestDevice device = testInfo.getDevice();
+        // mUprobeStatsTestRule is an instance @Rule and is not accessible in this static
+        // @BeforeClassWithInfo method, so we create a temporary instance to check the process.
+        UprobeStatsTestRule rule = new UprobeStatsTestRule(() -> device);
+        assertWithMessage("uprobestats process already exists, aborting test")
+                .that(rule.isUprobeStatsRunning())
+                .isFalse();
+    }
+
     @AfterClassWithInfo
     public static void afterClassWithInfo(TestInformation testInfo) throws Exception {
         if (sOriginalSystemServerCompilerFilter != null) {
@@ -919,7 +930,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                         "am start -W -n " + BITMAP_TESTAPP_PACKAGE_NAME + "/.BitmapTestActivity");
         mUprobeStatsTestRule.waitForProcess(BITMAP_TESTAPP_PACKAGE_NAME, 15, TimeUnit.SECONDS);
 
-        // Now kill the app to make sure we re-start it cleanly
+        // Now kill the app to make sure we restart it cleanly
         getDevice().executeShellCommand("am force-stop " + BITMAP_TESTAPP_PACKAGE_NAME);
         mUprobeStatsTestRule.waitForProcessExit(BITMAP_TESTAPP_PACKAGE_NAME, 5, TimeUnit.SECONDS);
 

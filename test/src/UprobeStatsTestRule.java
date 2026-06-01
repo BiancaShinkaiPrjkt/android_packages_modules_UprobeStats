@@ -51,6 +51,7 @@ import uprobestats.protos.Config.UprobestatsConfig;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -194,14 +195,9 @@ public class UprobeStatsTestRule implements TestRule {
             long timeout,
             TimeUnit unit)
             throws Exception {
-        waitForCondition(
-                () -> {
-                    try {
-                        return getExtensionAtoms(extension).anyMatch(predicate);
-                    } catch (Exception e) {
-                        throw new RuntimeException(e);
-                    }
-                },
+        waitForState(
+                () -> getExtensionAtoms(extension).anyMatch(predicate),
+                "extension atoms",
                 timeout,
                 unit);
 
@@ -282,21 +278,24 @@ public class UprobeStatsTestRule implements TestRule {
     /** Waits for the uprobestats process to start */
     public void waitForUprobeStats(long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
-        waitForProcess("uprobestats", timeout, unit);
+        waitForState(this::isUprobeStatsRunning, "uprobestats to start", timeout, unit);
+    }
+
+    public boolean isProcessRunning(String processName) throws DeviceNotAvailableException {
+        String pid = getDevice().executeShellCommand("pidof " + processName);
+        return pid != null && !pid.isEmpty() && pid.matches("[\\d\\s]+");
+    }
+
+    public boolean isUprobeStatsRunning() throws DeviceNotAvailableException {
+        return isProcessRunning("uprobestats");
     }
 
     /** Waits for the given process to start */
     public void waitForProcess(String processName, long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
-        waitForCondition(
-                () -> {
-                    try {
-                        String pid = getDevice().executeShellCommand("pidof " + processName);
-                        return !pid.isEmpty() && pid.trim().matches("\\d+");
-                    } catch (DeviceNotAvailableException e) {
-                        throw new RuntimeException(e);
-                    }
-                },
+        waitForState(
+                () -> isProcessRunning(processName),
+                "process '" + processName + "' to start",
                 timeout,
                 unit);
     }
@@ -304,20 +303,14 @@ public class UprobeStatsTestRule implements TestRule {
     /** Waits for the uprobestats process to exit */
     public void waitForUprobeStatsExit(long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
-        waitForProcessExit("uprobestats", timeout, unit);
+        waitForState(() -> !isUprobeStatsRunning(), "uprobestats to exit", timeout, unit);
     }
 
     public void waitForProcessExit(String processName, long timeout, TimeUnit unit)
             throws TimeoutException, DeviceNotAvailableException {
-        waitForCondition(
-                () -> {
-                    try {
-                        String pid = getDevice().executeShellCommand("pidof " + processName);
-                        return pid.isEmpty() || !pid.trim().matches("\\d+");
-                    } catch (DeviceNotAvailableException e) {
-                        throw new RuntimeException(e);
-                    }
-                },
+        waitForState(
+                () -> !isProcessRunning(processName),
+                "process '" + processName + "' to exit",
                 timeout,
                 unit);
     }
@@ -374,4 +367,26 @@ public class UprobeStatsTestRule implements TestRule {
         getDevice().deleteFile(CONFIG_DIR + CONFIG_NAME);
         waitForUprobeStatsExit(60, TimeUnit.SECONDS);
     }
+
+    private void waitForState(
+            Callable<Boolean> condition,
+            String description,
+            long timeout,
+            TimeUnit unit)
+            throws TimeoutException, DeviceNotAvailableException {
+        waitForCondition(
+                () -> {
+                    try {
+                        return condition.call();
+                    } catch (DeviceNotAvailableException e) {
+                        throw new RuntimeException(
+                                "Device became unavailable while waiting for " + description, e);
+                    } catch (Exception e) {
+                        throw new RuntimeException("Failed while waiting for " + description, e);
+                    }
+                },
+                timeout,
+                unit);
+    }
+
 }
