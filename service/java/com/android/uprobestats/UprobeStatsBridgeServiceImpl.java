@@ -19,6 +19,7 @@ package com.android.uprobestats;
 import static android.Manifest.permission.DYNAMIC_INSTRUMENTATION;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.PermissionManuallyEnforced;
 import android.annotation.SuppressLint;
@@ -52,9 +53,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Implementation of {@link IUprobeStatsBridgeService} binder service.
- *
- * @hide
  */
+@Hide
 @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
 public final class UprobeStatsBridgeServiceImpl extends IUprobeStatsBridgeService.Stub {
     private static final boolean DEBUG = false;

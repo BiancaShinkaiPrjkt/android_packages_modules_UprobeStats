@@ -16,6 +16,7 @@
 
 package com.android.uprobestats;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.content.Context;
 import android.os.Build;
@@ -26,9 +27,8 @@ import com.android.server.SystemService;
 
 /**
  * UprobeStats service.
- *
- * @hide
  */
+@Hide
 @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
 public class UprobeStatsBridgeService extends SystemService {
     private static final String SERVICE_NAME = "uprobestats_bridge";
