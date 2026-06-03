@@ -20,7 +20,7 @@ use android_ids::AID_UPROBESTATS;
 use android_logger::AndroidLogger;
 use anyhow::{Result, anyhow};
 use command_fds::inherited::{init_inherited_fds, take_fd_ownership};
-use libbpf_rs::{AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel, set_print};
+use libbpf_rs_uprobestats::{AsRawLibbpf, MapCore, ObjectBuilder, PrintLevel, set_print};
 use libc::{S_IRGRP, S_IRUSR, S_IRWXG, S_IRWXU, S_IWGRP, S_IWUSR};
 use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError, debug, error, info};
 use nix::fcntl::{F_GETFD, F_SETFD, FdFlag, fcntl};
@@ -228,7 +228,7 @@ fn libbpf_worker(file_desc: &BpfFileDesc) -> Result<()> {
         // because `map` is a valid reference to a map in a successfully loaded BPF object.
         // `bpf_map__autocreate` only reads a field from the struct and has no side effects.
         let autocreate =
-            unsafe { libbpf_sys::bpf_map__autocreate(map.as_libbpf_object().as_ptr()) };
+            unsafe { libbpf_sys_uprobestats::bpf_map__autocreate(map.as_libbpf_object().as_ptr()) };
         if !autocreate {
             // This map is not loaded
             continue;
@@ -329,7 +329,10 @@ fn kernel_version() -> Result<u32> {
     Ok(kver(major, minor, sub))
 }
 
-fn set_skip_loading(open_file: &mut libbpf_rs::OpenObject, file_desc: &BpfFileDesc) -> Result<()> {
+fn set_skip_loading(
+    open_file: &mut libbpf_rs_uprobestats::OpenObject,
+    file_desc: &BpfFileDesc,
+) -> Result<()> {
     let kvers = kernel_version()?;
 
     for mut map in open_file.maps_mut() {
