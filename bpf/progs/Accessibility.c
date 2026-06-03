@@ -22,6 +22,13 @@ struct {
   __uint(max_entries, 4096);
 } output_buf SEC(".maps");
 
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, uint32_t);
+  __type(value, int);
+} a11y_tid_uid_map SEC(".maps");
+
 SEC("uprobe/grant_runtime_permission")
 int uprobe_grant_runtime_permission(struct pt_regs* ctx) {
   struct AccessibilityEvent* output =
@@ -88,7 +95,48 @@ int uprobe_dispatch_gesture(struct pt_regs* ctx) {
   output->uid = readArtStack32(ctx, 28).val;
 #endif
 
+  // If it's performGlobalAction (transaction code 12), store UID in map by TID.
+  // This enables correlating calls to subsequent performSystemAction execution
+  // on the same thread.
+  if (output->code == 12) {
+    uint32_t tid = bpf_get_current_pid_tgid();
+    int uid = output->uid;
+    bpf_map_update_elem(&a11y_tid_uid_map, &tid, &uid, BPF_ANY);
+  }
+
   bpf_ringbuf_submit(output, 0);
+  return 0;
+}
+
+// Attached to: SystemActionPerformer#performSystemAction()
+SEC("uprobe/perform_global_action")
+int uprobe_perform_global_action(struct pt_regs* ctx) {
+  uint32_t tid = bpf_get_current_pid_tgid();
+  u64Result actionRes = getArg64(ctx, 2);  // 1st managed arg
+  if (actionRes.error < 0) return 0;
+
+  int action = (int)actionRes.val;
+
+  int* uid_ptr = bpf_map_lookup_elem(&a11y_tid_uid_map, &tid);
+
+  // Only submit an event if successfully correlated with a preceding TID
+  // transaction!
+  if (uid_ptr != NULL) {
+    int uid = *uid_ptr;
+    bpf_map_delete_elem(&a11y_tid_uid_map, &tid);
+
+    struct AccessibilityEvent* output =
+        bpf_ringbuf_reserve(&output_buf, sizeof(struct AccessibilityEvent), 0);
+    if (output != NULL) {
+      output->error_code = 0;
+      output->timestamp_ns = bpf_ktime_get_ns();
+      output->variant = 3;  // Correlated performSystemAction event!
+      output->code = action;
+      output->uid = uid;
+
+      bpf_ringbuf_submit(output, 0);
+    }
+  }
   return 0;
 }
 
