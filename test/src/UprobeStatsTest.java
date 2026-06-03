@@ -691,6 +691,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     public void keepaliveWakelockAbuse_highFrequency() throws Exception {
         runWakelockAbuseTest(
                 "HIGH_FREQUENCY",
+                "keepalive.textproto",
                 SuspiciousWakelockBehaviorReported.BehaviorType
                         .BEHAVIOR_TYPE_HIGH_FREQUENCY_ACQUISITION,
                 50);
@@ -735,6 +736,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     public void keepaliveWakelockAbuse_multipleSimultaneous() throws Exception {
         runWakelockAbuseTest(
                 "MULTIPLE_SIMULTANEOUS",
+                "keepalive.textproto",
                 SuspiciousWakelockBehaviorReported.BehaviorType
                         .BEHAVIOR_TYPE_MULTIPLE_SIMULTANEOUS_LOCKS,
                 10);
@@ -744,12 +746,14 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     public void keepaliveWakelockAbuse_cycling() throws Exception {
         runWakelockAbuseTest(
                 "CYCLING",
+                "keepalive_cycling.textproto",
                 SuspiciousWakelockBehaviorReported.BehaviorType.BEHAVIOR_TYPE_CYCLING_WAKELOCKS,
                 10);
     }
 
     private void runWakelockAbuseTest(
             String action,
+            String configName,
             SuspiciousWakelockBehaviorReported.BehaviorType expectedBehaviorType,
             long minExpectedEventCount)
             throws Exception {
@@ -760,7 +764,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
-                "keepalive.textproto",
+                configName,
                 UprobestatsExtensionAtoms.SUSPICIOUS_WAKELOCK_BEHAVIOR_REPORTED_FIELD_NUMBER);
 
         // Wait for BPF to attach
