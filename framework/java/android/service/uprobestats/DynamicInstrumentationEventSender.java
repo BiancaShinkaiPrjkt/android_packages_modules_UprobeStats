@@ -16,6 +16,7 @@
 package android.service.uprobestats;
 
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
 import android.annotation.SystemService;
@@ -44,7 +45,7 @@ public class DynamicInstrumentationEventSender {
     private static final String TAG = DynamicInstrumentationEventSender.class.getSimpleName();
     private final IUprobeStatsBridgeService mService;
 
-    /** @hide */
+    @Hide
     public DynamicInstrumentationEventSender(
             @NonNull Context context, @NonNull IUprobeStatsBridgeService service) {
         mService = Objects.requireNonNull(service);
