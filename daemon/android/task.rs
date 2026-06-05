@@ -34,7 +34,18 @@ impl TaskInterface for AndroidTaskInterface {
         bpf_prog_path: String,
         cookie: u64,
     ) -> Result<Self::Fd> {
-        if uprobestats_flags_rust::generic_instrumentation() {
+        let is_generic = uprobestats_flags_rust::generic_instrumentation();
+        log::debug!(
+            target: "uprobestats",
+            "JETS_DEBUG: attach_uprobe: container_path={}, method_offset={}, pid={}, bpf_prog_path={}, cookie={:#x}, generic_instrumentation={}",
+            container_path,
+            method_offset,
+            pid,
+            bpf_prog_path,
+            cookie,
+            is_generic
+        );
+        if is_generic {
             bpf_perf_event_open_link(
                 container_path,
                 method_offset.try_into()?,
