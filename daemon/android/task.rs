@@ -3,17 +3,19 @@
 use crate::bpf_map::nfc_transceive::NfcTransceiveTidToUidBpfMap;
 use crate::{
     bpf_handler::poll_registry,
-    bpf_map::{binder_transaction::BinderInterfaceBpfMap, BpfMapAccessor},
+    bpf_map::{BpfMapAccessor, binder_transaction::BinderInterfaceBpfMap},
     is_user_build,
     offsets::OffsetResolverImpl,
     process::ProcessResolverImpl,
 };
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::ffi::c_ulong;
-use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use uprobestats_android_statsd::CodegenAtomWriter;
-use uprobestats_bpf::{bpf_perf_event_open, bpf_ring_buffer_discard, UpdateMapElemFlags};
+use uprobestats_bpf::{
+    BpfUprobeLink, UpdateMapElemFlags, bpf_perf_event_open, bpf_perf_event_open_link,
+    bpf_ring_buffer_discard,
+};
 use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use uprobestats_core::bpf_types::InternalBpfMap;
 use uprobestats_core::config_resolver::{self, ConfigError, ResolvedTask};
@@ -21,7 +23,7 @@ use uprobestats_core::task::{TaskInterface, TaskManager};
 
 struct AndroidTaskInterface;
 impl TaskInterface for AndroidTaskInterface {
-    type Fd = OwnedFd;
+    type Fd = BpfUprobeLink;
     type BinderFilterMap = BpfMapAccessor<BinderInterfaceBpfMap>;
 
     fn attach_uprobe(
@@ -30,8 +32,21 @@ impl TaskInterface for AndroidTaskInterface {
         method_offset: u32,
         pid: i32,
         bpf_prog_path: String,
+        cookie: u64,
     ) -> Result<Self::Fd> {
-        bpf_perf_event_open(container_path, method_offset.try_into()?, pid, bpf_prog_path)
+        if uprobestats_flags_rust::generic_instrumentation() {
+            bpf_perf_event_open_link(
+                container_path,
+                method_offset.try_into()?,
+                pid,
+                bpf_prog_path,
+                cookie,
+            )
+        } else {
+            let fd =
+                bpf_perf_event_open(container_path, method_offset.try_into()?, pid, bpf_prog_path)?;
+            Ok(BpfUprobeLink::new_legacy(fd))
+        }
     }
 
     fn discard_ring_buffer(&mut self, map_path: &str) -> Result<bool> {

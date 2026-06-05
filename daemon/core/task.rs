@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::ffi::c_ulong;
 use std::sync::{Arc, Mutex};
 use std::{thread, time::Duration};
+use uprobestats_bpf_structs::{UPROBE_COOKIE_ID_MASK, UPROBE_COOKIE_JIT_FLAG};
 
 /// Provide the OS-dependent details necessary for managing UprobeStats tasks.
 pub trait TaskInterface {
@@ -26,6 +27,7 @@ pub trait TaskInterface {
         method_offset: u32,
         pid: i32,
         bpf_prog_path: String,
+        cookie: u64,
     ) -> Result<Self::Fd>;
 
     /// Discards stale values from the specified BPF ring buffer.
@@ -324,12 +326,21 @@ where
                 &probe.offsets.container_path,
                 probe.offsets.method_offset
             );
+            const JIT_CONTAINER_EXTENSION: &str = "so";
+            let is_jit = probe.offsets.container_path.ends_with(JIT_CONTAINER_EXTENSION);
+            let identifier = probe.offsets.method_identifier();
+            let cookie = if is_jit {
+                (identifier & (UPROBE_COOKIE_ID_MASK as u64)) | (UPROBE_COOKIE_JIT_FLAG as u64)
+            } else {
+                identifier & (UPROBE_COOKIE_ID_MASK as u64)
+            };
             let fd = task_interface
                 .attach_uprobe(
                     probe.offsets.container_path.clone(),
                     probe.offsets.method_offset.try_into()?,
                     task.resolved_process.pid,
                     probe.bpf_program.path().to_string(),
+                    cookie,
                 )
                 .map_err(|e| {
                     error!(
@@ -444,6 +455,7 @@ mod tests {
             _method_offset: u32,
             _pid: i32,
             _bpf_prog_path: String,
+            _cookie: u64,
         ) -> Result<Self::Fd> {
             if self.should_fail_attach { Err(anyhow!("attach error")) } else { Ok(42) }
         }
