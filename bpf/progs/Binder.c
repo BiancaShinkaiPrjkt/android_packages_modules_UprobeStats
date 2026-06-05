@@ -32,6 +32,7 @@ struct {
 
 SEC("uprobe/exec_transact_internal")
 int uprobe_exec_transact_internal(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   ptrResult thisBinderRes = getArgCompressedRef(ctx, 1);
   if (thisBinderRes.error < 0 || thisBinderRes.ptr == NULL) return 0;
   void* thisBinderPtr = thisBinderRes.ptr;

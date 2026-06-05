@@ -24,6 +24,7 @@ struct {
 
 SEC("uprobe/grant_runtime_permission")
 int uprobe_grant_runtime_permission(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct AccessibilityEvent* output =
       bpf_ringbuf_reserve(&output_buf, sizeof(struct AccessibilityEvent), 0);
   if (output == NULL) return 1;
@@ -48,6 +49,7 @@ const char kTargetInterfaceDescriptor[] =
 
 SEC("uprobe/dispatch_gesture")
 int uprobe_dispatch_gesture(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   void* thisBinderPtr = getArgCompressedRef(ctx, 1).ptr;
   if (thisBinderPtr == NULL) return 0;
 
