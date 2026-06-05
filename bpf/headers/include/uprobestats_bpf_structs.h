@@ -21,6 +21,10 @@
 
 #define MAX_STRING_LENGTH 128
 
+#define UPROBE_COOKIE_JIT_FLAG (1ULL << 63)
+#define UPROBE_COOKIE_ID_MASK 0x00FFFFFFFFFFFFFFULL
+
+
 __BEGIN_DECLS
 
 // TODO(b/408763304): use libbpf instead of redefining pt_regs, which is defined

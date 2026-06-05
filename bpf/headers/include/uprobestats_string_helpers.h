@@ -40,7 +40,7 @@ readJavaStringAsBytes(void *jstring, uint32_t maxDataLength,
     return 0;
   }
   uint32_t count = 0;
-  int ret = bpf_probe_read_user(&count, sizeof(count), jstring + 8);
+  int ret = bpf_probe_read_user(&count, sizeof(count), (char*)jstring + 8);
   if (ret < 0)
     return ret;
 
@@ -59,7 +59,7 @@ readJavaStringAsBytes(void *jstring, uint32_t maxDataLength,
   }
   dest->length_bytes = readBytes;
 
-  ret = bpf_probe_read_user(dest->data, readBytes, jstring + 16);
+  ret = bpf_probe_read_user(dest->data, readBytes, (char*)jstring + 16);
   if (ret < 0)
     return ret;
 
