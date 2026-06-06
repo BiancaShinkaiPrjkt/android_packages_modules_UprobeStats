@@ -1,0 +1,39 @@
+package: "com.android.uprobestats.flags"
+container: "com.android.uprobestats"
+
+# keep-sorted start block=yes newline_separated=yes
+flag {
+    name: "a11y_runtime_permission"
+    namespace: "responsible_apis"
+    description: "Whether to enable instrumentation of a11y services self-granting runtime permission"
+    bug: "427180586"
+}
+
+flag {
+    name: "generic_instrumentation"
+    namespace: "responsible_apis"
+    description: "Whether to enable fully configurable / generic BPF instrumentation"
+    bug: "408255588"
+}
+
+flag {
+    name: "keepalive_wakelock_abuse"
+    namespace: "responsible_apis"
+    description: "Whether to enable detection of keepalive wakelock abuse"
+    bug: "412696000"
+}
+
+flag {
+    name: "nfc_transceive"
+    namespace: "responsible_apis"
+    description: "Whether to enable NFC transceive instrumentation"
+    bug: "484768588"
+}
+
+flag {
+    name: "screenshot_abuse_tracking"
+    namespace: "responsible_apis"
+    description: "Whether to enable tracking of accessibility screenshot abuse"
+    bug: "488393322"
+}
+# keep-sorted end

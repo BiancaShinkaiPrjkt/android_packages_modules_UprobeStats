@@ -1,0 +1,101 @@
+//
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_team: "trendy_team_system_performance",
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+libbpf_prog {
+    name: "Accessibility.bpf",
+    srcs: ["Accessibility.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "ArtTest.bpf",
+    srcs: ["ArtTest.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "Binder.bpf",
+    srcs: ["Binder.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "BitmapAllocation.bpf",
+    srcs: ["BitmapAllocation.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "DisruptiveApp.bpf",
+    srcs: ["DisruptiveApp.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "GenericInstrumentation.bpf",
+    srcs: ["GenericInstrumentation.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "KeepAlive.bpf",
+    srcs: ["KeepAlive.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "NfcTransceive.bpf",
+    srcs: ["NfcTransceive.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}
+
+libbpf_prog {
+    name: "ProcessManagement.bpf",
+    srcs: ["ProcessManagement.c"],
+    header_libs: ["uprobestats_bpf_headers"],
+    relative_install_path: "uprobestats",
+    apex_available: ["com.android.uprobestats"],
+    min_sdk_version: "36",
+}

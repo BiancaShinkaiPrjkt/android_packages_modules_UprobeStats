@@ -1,0 +1,98 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_system_performance",
+}
+
+aconfig_declarations {
+    name: "uprobestats_flags",
+    package: "com.android.uprobestats.flags",
+    container: "com.android.uprobestats",
+    exportable: true,
+    srcs: ["uprobestats-flags.aconfig"],
+}
+
+aconfig_declarations {
+    name: "uprobestats_mainline_flags",
+    package: "android.uprobestats.mainline.flags",
+    container: "com.android.uprobestats",
+    exportable: true,
+    srcs: ["mainline-flag.aconfig"],
+}
+
+cc_aconfig_library {
+    name: "uprobestats_mainline_flags_c_lib",
+    aconfig_declarations: "uprobestats_mainline_flags",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.uprobestats",
+    ],
+    min_sdk_version: "36",
+}
+
+cc_aconfig_library {
+    name: "uprobestats_flags_c_lib",
+    aconfig_declarations: "uprobestats_flags",
+    apex_available: [
+        "com.android.uprobestats",
+    ],
+    min_sdk_version: "36",
+}
+
+java_aconfig_library {
+    name: "art_flags_uprobestats_java_lib",
+    aconfig_declarations: "art-aconfig-flags",
+    sdk_version: "current",
+    host_supported: true,
+}
+
+java_aconfig_library {
+    name: "uprobestats_mainline_flags_java_lib",
+    aconfig_declarations: "uprobestats_mainline_flags",
+    visibility: [
+        "//cts/hostsidetests/statsdatom:__subpackages__",
+        "//packages/modules/UprobeStats:__subpackages__",
+    ],
+    min_sdk_version: "36",
+    apex_available: ["com.android.uprobestats"],
+    defaults: ["framework-minus-apex-aconfig-java-defaults"],
+}
+
+java_aconfig_library {
+    name: "uprobestats_mainline_flags_java_lib_test_host",
+    aconfig_declarations: "uprobestats_mainline_flags",
+    sdk_version: "current",
+    host_supported: true,
+    mode: "test",
+    visibility: [
+        "//cts/hostsidetests/statsdatom:__subpackages__",
+        "//packages/modules/UprobeStats:__subpackages__",
+    ],
+}
+
+java_aconfig_library {
+    name: "uprobestats_flags_java_lib_test_host",
+    aconfig_declarations: "uprobestats_flags",
+    sdk_version: "current",
+    host_supported: true,
+    mode: "test",
+    visibility: [
+        "//cts/hostsidetests/statsdatom:__subpackages__",
+        "//packages/modules/UprobeStats:__subpackages__",
+    ],
+}
+
+rust_aconfig_library {
+    name: "libuprobestats_mainline_flags_rust",
+    crate_name: "uprobestats_mainline_flags_rust",
+    defaults: ["uprobestats_apex_defaults"],
+    aconfig_declarations: "uprobestats_mainline_flags",
+    host_supported: true,
+}
+
+rust_aconfig_library {
+    name: "libuprobestats_flags_rust",
+    crate_name: "uprobestats_flags_rust",
+    defaults: ["uprobestats_apex_defaults"],
+    aconfig_declarations: "uprobestats_flags",
+    host_supported: true,
+}

@@ -1,0 +1,71 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+bpf {
+    name: "BitmapAllocation.o",
+    srcs: ["BitmapAllocation.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "GenericInstrumentation.o",
+    srcs: ["GenericInstrumentation.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "ProcessManagement.o",
+    srcs: ["ProcessManagement.c"],
+    btf: true,
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "DisruptiveApp.o",
+    srcs: ["DisruptiveApp.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "Binder.o",
+    srcs: ["Binder.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "ArtTest.o",
+    srcs: ["ArtTest.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "Accessibility.o",
+    srcs: ["Accessibility.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "KeepAlive.o",
+    srcs: ["KeepAlive.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
+
+bpf {
+    name: "NfcTransceive.o",
+    srcs: ["NfcTransceive.c"],
+    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
+    sub_dir: "uprobestats",
+}
