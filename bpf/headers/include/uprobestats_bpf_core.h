@@ -182,7 +182,7 @@ static __always_inline u64Result getArg64(struct pt_regs* ctx,
 #else
       res.error = bpf_probe_read_user(
           &res.val, sizeof(res.val),
-          (void*)PT_REGS_SP(ctx) + getSystemStackArgOffset(position));
+          (char*)PT_REGS_SP(ctx) + getSystemStackArgOffset(position));
       return res;
 #endif
   }
@@ -230,7 +230,7 @@ readArtStack64(struct pt_regs* ctx, int precedingArgsFrameOffset) {
   u64Result res = {.val = 0, .error = 0};
   int offset = precedingArgsFrameOffset + getArtStackBias();
   res.error = bpf_probe_read_user(&res.val, sizeof(res.val),
-                                  (void*)PT_REGS_SP(ctx) + offset);
+                                  (char*)PT_REGS_SP(ctx) + offset);
   return res;
 }
 
@@ -262,7 +262,7 @@ readArtStack32(struct pt_regs* ctx, int precedingArgsFrameOffset) {
   i32Result res = {.val = 0, .error = 0};
   int offset = precedingArgsFrameOffset + getArtStackBias();
   res.error = bpf_probe_read_user(&res.val, sizeof(res.val),
-                                  (void*)PT_REGS_SP(ctx) + offset);
+                                  (char*)PT_REGS_SP(ctx) + offset);
   return res;
 }
 

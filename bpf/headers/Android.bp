@@ -34,3 +34,20 @@ cc_library_headers {
         "com.android.uprobestats",
     ],
 }
+
+cc_test {
+    name: "uprobestats_bpf_headers_test",
+    team: "trendy_team_system_performance",
+    host_supported: true,
+    srcs: ["tests/UprobeStatsBpfJavaHelpersTest.cpp"],
+    header_libs: [
+        "uprobestats_bpf_headers",
+    ],
+    local_include_dirs: ["tests/mock_includes"],
+    cflags: [
+        "-Wno-pointer-arith",
+        "-D__TARGET_ARCH_arm64",
+    ],
+    gtest: true,
+    test_suites: ["general-tests"],
+}

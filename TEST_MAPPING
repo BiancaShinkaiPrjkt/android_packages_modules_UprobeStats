@@ -13,6 +13,9 @@
             "name": "uprobestats-core-test"
         },
         {
+            "name": "uprobestats_bpf_headers_test"
+        },
+        {
             "name": "CtsPerfAtomHostTestCases",
             "options": [
                 {
@@ -33,6 +36,9 @@
         },
         {
             "name": "uprobestats-core-test"
+        },
+        {
+            "name": "uprobestats_bpf_headers_test"
         },
         {
             "name": "CtsPerfAtomHostTestCases",
