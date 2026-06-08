@@ -32,6 +32,10 @@ int bpfRingBufDiscard(const char *mapPath);
 int bpfPerfEventOpen(const char *filename, int offset, int pid,
                      const char *bpfProgramPath);
 
+int bpfPerfEventOpenLink(const char *filename, int offset, int pid,
+                         const char *bpfProgramPath, uint64_t cookie,
+                         int *link_fd_out);
+
 int bpfMapOpenExclusiveRW(const char *path, BpfMapHandle **handle_out);
 void bpfMapClose(BpfMapHandle *handle);
 int bpfMapUpdateElem(BpfMapHandle *handle, const void *key, const void *value,
