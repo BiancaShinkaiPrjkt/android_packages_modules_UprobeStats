@@ -320,6 +320,7 @@ mod test {
     };
     use anyhow::Result;
     use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Value::Value;
+    use libc::c_char;
     use mockall::predicate::*;
     use std::collections::HashSet;
     use std::ffi::c_long;
@@ -387,11 +388,11 @@ mod test {
     }
 
     fn create_jsb(s: &str) -> JavaStringBytes {
-        let mut data = [0i8; 128];
+        let mut data = [0; 128];
         let bytes = s.as_bytes();
         for (i, &b) in bytes.iter().enumerate() {
             if i < 128 {
-                data[i] = b as i8;
+                data[i] = b as c_char;
             }
         }
         JavaStringBytes {

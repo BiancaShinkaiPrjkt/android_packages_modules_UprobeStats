@@ -347,6 +347,7 @@ mod test {
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
     use binder::Status;
+    use libc::c_char;
     use mockall::predicate::*;
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
@@ -389,10 +390,10 @@ mod test {
 
     fn create_java_string_bytes(s: &str) -> uprobestats_bpf_structs::JavaStringBytes {
         let bytes = s.as_bytes();
-        let mut data = [0i8; 128];
+        let mut data = [0; 128];
         for (i, &b) in bytes.iter().enumerate() {
             if i < 128 {
-                data[i] = b as i8;
+                data[i] = b as c_char;
             }
         }
         uprobestats_bpf_structs::JavaStringBytes {

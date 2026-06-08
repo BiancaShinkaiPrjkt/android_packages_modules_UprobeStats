@@ -111,6 +111,7 @@ mod test {
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
     use anyhow::Result;
+    use libc::c_char;
     use std::collections::HashSet;
     use std::time::Duration;
     use uprobestats_proto::config::uprobestats_config::task::StatsdLoggingConfig;
@@ -179,9 +180,9 @@ mod test {
         let mut handler = UpdateDeviceIdleTempAllowlistRecordHandler { writer: atom_writer };
         let task = create_task_with_atom_id(123);
         let reason = "test reason".as_bytes();
-        let mut reason_bytes = [0i8; 256];
+        let mut reason_bytes = [0; 256];
         for (i, byte) in reason.iter().enumerate() {
-            reason_bytes[i] = *byte as i8;
+            reason_bytes[i] = *byte as c_char;
         }
         let data = UpdateDeviceIdleTempAllowlistRecord {
             changing_uid: 1001,
@@ -226,7 +227,7 @@ mod test {
             duration_ms: 0,
             type_: 0,
             reason_code: 0,
-            reason: [0i8; 256],
+            reason: [0; 256],
             calling_uid: 0,
             method_identifier: 0,
         };
