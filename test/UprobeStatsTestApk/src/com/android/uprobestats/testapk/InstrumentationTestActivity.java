@@ -32,6 +32,12 @@ public class InstrumentationTestActivity extends Activity {
             "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES";
     public static final String ACTION_TRIGGER_PRIMITIVES_AOT =
             "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_AOT";
+    public static final String ACTION_TRIGGER_PRIMITIVES_JIT =
+            "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_JIT";
+    public static final String ACTION_TRIGGER_PRIMITIVES_JIT2 =
+            "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_JIT2";
+    public static final String ACTION_TRIGGER_PRIMITIVES_BOTH =
+            "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_BOTH";
     public static final String EXTRA_INT_VAL = "intVal";
     public static final String EXTRA_BOOL_VAL = "boolVal";
     public static final String EXTRA_LONG_VAL = "longVal";
@@ -79,6 +85,7 @@ public class InstrumentationTestActivity extends Activity {
                 break;
             case ACTION_TRIGGER_PRIMITIVES:
             case ACTION_TRIGGER_PRIMITIVES_AOT:
+            case ACTION_TRIGGER_PRIMITIVES_JIT:
                 int intVal = intent.getIntExtra(EXTRA_INT_VAL, 0);
                 boolean boolVal = intent.getBooleanExtra(EXTRA_BOOL_VAL, false);
                 long longVal = intent.getLongExtra(EXTRA_LONG_VAL, 0);
@@ -93,11 +100,44 @@ public class InstrumentationTestActivity extends Activity {
 
                 if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES)) {
                     testPrimitiveArgs(intVal, boolVal, longVal);
+                } else if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES_JIT)) {
+                    for (int i = 0; i < 1500; i++) {
+                        testPrimitiveArgs(intVal, boolVal, longVal);
+                    }
                 } else if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES_AOT)) {
                     testPrimitiveArgsAot(intVal, boolVal, longVal);
                 } else {
                     throw new IllegalArgumentException("Unknown action: " + actionToTake);
                 }
+                break;
+            case ACTION_TRIGGER_PRIMITIVES_JIT2:
+                intVal = intent.getIntExtra(EXTRA_INT_VAL, 0);
+                boolVal = intent.getBooleanExtra(EXTRA_BOOL_VAL, false);
+                longVal = intent.getLongExtra(EXTRA_LONG_VAL, 0);
+                Log.i(
+                        TAG,
+                        "Triggering primitives method JIT2 with intVal: "
+                                + intVal
+                                + " boolVal: "
+                                + boolVal
+                                + " longVal: "
+                                + longVal);
+                testPrimitiveArgsJit2(intVal, boolVal, longVal);
+                break;
+            case ACTION_TRIGGER_PRIMITIVES_BOTH:
+                intVal = intent.getIntExtra(EXTRA_INT_VAL, 0);
+                boolVal = intent.getBooleanExtra(EXTRA_BOOL_VAL, false);
+                longVal = intent.getLongExtra(EXTRA_LONG_VAL, 0);
+                Log.i(
+                        TAG,
+                        "Triggering primitives method BOTH with intVal: "
+                                + intVal
+                                + " boolVal: "
+                                + boolVal
+                                + " longVal: "
+                                + longVal);
+                testPrimitiveArgs(intVal, boolVal, longVal);
+                testPrimitiveArgsJit2(intVal + 101, !boolVal, longVal + 1001L);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown action: " + actionToTake);
@@ -110,6 +150,10 @@ public class InstrumentationTestActivity extends Activity {
 
     public void testPrimitiveArgs(int i, boolean b, long l) {
         Log.i(TAG, "testPrimitiveArgs called with " + i + ", " + b + ", " + l);
+    }
+
+    public void testPrimitiveArgsJit2(int i, boolean b, long l) {
+        Log.i(TAG, "testPrimitiveArgsJit2 called with " + i + ", " + b + ", " + l);
     }
 
     public void testPrimitiveArgsAot(int i, boolean b, long l) {

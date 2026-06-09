@@ -51,7 +51,9 @@ import org.junit.Test;
 import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 @RunWith(DeviceJUnit4ClassRunner.class)
 public class UprobeStatsTest extends BaseHostJUnit4Test {
@@ -339,6 +341,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             "generic_instrumentation_primitive_args.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
+    private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
+            "generic_instrumentation_jit_crosstalk.textproto";
     private static final String TEST_APK_PACKAGE_NAME = "com.android.uprobestats.testapk";
     private static final String TEST_APK_ACTIVITY_NAME = "InstrumentationTestActivity";
     private static final String TEST_APK_COMPONENT_NAME =
@@ -350,6 +354,12 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES";
     private static final String ACTION_TRIGGER_PRIMITIVES_AOT =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_AOT";
+    private static final String ACTION_TRIGGER_PRIMITIVES_JIT =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_JIT";
+    private static final String ACTION_TRIGGER_PRIMITIVES_JIT2 =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_JIT2";
+    private static final String ACTION_TRIGGER_PRIMITIVES_BOTH =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_BOTH";
     private static final String EXTRA_INT_VAL = "intVal";
     private static final String EXTRA_BOOL_VAL = "boolVal";
     private static final String EXTRA_LONG_VAL = "longVal";
@@ -529,6 +539,126 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
                 UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
                 new ExpectedValues(123, true, 456L));
+    }
+
+    @Test
+    public void apkProcess_genericInstrumentation_jitCrossTalk() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        try (AutoCloseable a =
+                DeviceUtils.withActivity(
+                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+
+            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                    getClass(),
+                    GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG,
+                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL);
+
+            // 1. Trigger Phase A: Method A only (calls testPrimitiveArgs once)
+            String cmdA =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + ACTION_TRIGGER_PRIMITIVES
+                            + " --ei "
+                            + EXTRA_INT_VAL
+                            + " 101"
+                            + " --ez "
+                            + EXTRA_BOOL_VAL
+                            + " true"
+                            + " --el "
+                            + EXTRA_LONG_VAL
+                            + " 1001";
+            getDevice().executeShellCommand(cmdA);
+
+            RunUtil.getDefault().sleep(500);
+
+            // 2. Trigger Phase B: Method B only (calls testPrimitiveArgsJit2 once)
+            String cmdB =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + ACTION_TRIGGER_PRIMITIVES_JIT2
+                            + " --ei "
+                            + EXTRA_INT_VAL
+                            + " 202"
+                            + " --ez "
+                            + EXTRA_BOOL_VAL
+                            + " false"
+                            + " --el "
+                            + EXTRA_LONG_VAL
+                            + " 2002";
+            getDevice().executeShellCommand(cmdB);
+
+            RunUtil.getDefault().sleep(500);
+
+            // 3. Trigger Phase C: Both Methods in sequence
+            String cmdBoth =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + ACTION_TRIGGER_PRIMITIVES_BOTH
+                            + " --ei "
+                            + EXTRA_INT_VAL
+                            + " 303"
+                            + " --ez "
+                            + EXTRA_BOOL_VAL
+                            + " true"
+                            + " --el "
+                            + EXTRA_LONG_VAL
+                            + " 3003";
+            getDevice().executeShellCommand(cmdBoth);
+
+            // 4. Synchronously wait & assert that all 4 unique parameter-isolated execution atoms are reported.
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 101L
+                                    && atom.getSecondField() == 1L
+                                    && atom.getThirdField() == 1001L);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 202L
+                                    && atom.getSecondField() == 0L
+                                    && atom.getThirdField() == 2002L);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 303L
+                                    && atom.getSecondField() == 1L
+                                    && atom.getThirdField() == 3003L);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 404L
+                                    && atom.getSecondField() == 0L
+                                    && atom.getThirdField() == 4004L);
+
+            // Wait for uprobestats process to complete and exit fully
+            mUprobeStatsTestRule.waitForUprobeStatsExit(30, TimeUnit.SECONDS);
+
+            // Assert that EXACTLY 4 atoms in total of this type were reported
+            long reportedAtomsCount =
+                    mUprobeStatsTestRule
+                            .getExtensionAtoms(
+                                    UprobestatsExtensionAtoms.testUprobestatsAtomReported)
+                            .count();
+            assertThat(reportedAtomsCount).isEqualTo(4L);
+
+            // Double-check BPF self-telemetry records exactly 4 events polled in total
+            mUprobeStatsTestRule.assertSelfMetricsReported(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
+                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(4L));
+        }
     }
 
     @Test
@@ -957,7 +1087,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             UprobeStatsBpfMapPath bpfMapPath,
             ExpectedValues expectedValues)
             throws Exception {
-        getDevice().executeShellCommand("pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
+        getDevice().executeShellCommand(
+                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
 
         try (AutoCloseable a =
                 DeviceUtils.withActivity(
@@ -1004,7 +1135,9 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             }
 
             mUprobeStatsTestRule.assertSelfMetricsReported(
-                    bpfProgram, bpfMapPath, atom -> assertThat(atom.getEventsCount()).isEqualTo(1));
+                    bpfProgram,
+                    bpfMapPath,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
         }
     }
 
