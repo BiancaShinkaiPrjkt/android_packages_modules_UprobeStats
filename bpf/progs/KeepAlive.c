@@ -23,6 +23,11 @@ struct {
 
 SEC("uprobe/acquire_wake_lock_internal")
 int uprobe_acquire_wake_lock_internal(struct pt_regs *ctx) {
+  if (should_filter_probe(ctx)) return 0;
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  bool is_jit = is_jit_probe(cookie);
+  uint32_t stub_size = is_jit ? getArg64(ctx, 0).val : 0;
+
   struct KeepAliveEvent *output =
       bpf_ringbuf_reserve(&output_buf, sizeof(*output), 0);
   if (output == NULL) {
@@ -58,7 +63,7 @@ int uprobe_acquire_wake_lock_internal(struct pt_regs *ctx) {
   // Calculated as: 8 (Method*) + 8 (preceding Java args) * 4 (each 4 bytes) = 40.
   // Since the offset is identical on both architectures due to packed 4-byte slots,
   // readArtStack32(ctx, 40) is portable (applying x86_64 return address bias automatically).
-  output->uid = (int32_t)readArtStack32(ctx, 40).val;
+  output->uid = (int32_t)readArtStack32(ctx, 40 + stub_size).val;
 
   output->lock_address = (uint64_t)getArg64(ctx, 2).val;
 
@@ -70,6 +75,7 @@ out:
 
 SEC("uprobe/release_wake_lock_internal")
 int uprobe_release_wake_lock_internal(struct pt_regs *ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct KeepAliveEvent *output =
       bpf_ringbuf_reserve(&output_buf, sizeof(*output), 0);
   if (output == NULL) {

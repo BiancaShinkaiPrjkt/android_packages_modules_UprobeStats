@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <uprobestats_bpf_core.h>
+#include <uprobestats_java_helpers.h>
 
 struct {
   __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -28,6 +28,7 @@ struct {
 
 SEC("uprobe/call_detail")
 int uprobe_call_detail(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   (void)ctx;
   struct CallResult* output =
       bpf_ringbuf_reserve(&call_detail_buf, sizeof(struct CallResult), 0);
@@ -53,6 +54,7 @@ int uprobe_call_detail(struct pt_regs* ctx) {
 
 SEC("uprobe/call_timestamp")
 int uprobe_call_timestamp(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   (void)ctx;
   struct CallTimestamp* output =
       bpf_ringbuf_reserve(&call_timestamp_buf, sizeof(struct CallTimestamp), 0);

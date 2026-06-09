@@ -31,6 +31,11 @@ const long kBindAllowBackgroundActivityStartsFlag = 0x100000;
 
 SEC("uprobe/bind_service_locked")
 int uprobe_bind_service_locked(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  bool is_jit = is_jit_probe(cookie);
+  uint32_t stub_size = is_jit ? getArg64(ctx, 0).val : 0;
+
   struct BindServiceLocked* output = bpf_ringbuf_reserve(
       &BindServiceLocked_output_buf, sizeof(struct BindServiceLocked), 0);
   if (output == NULL) return 1;
@@ -65,7 +70,7 @@ int uprobe_bind_service_locked(struct pt_regs* ctx) {
   // Preceding 12 arguments (including 'this') take 4 bytes each, except flags
   // which takes 8 bytes (11 * 4 + 8 = 52 bytes). ART frame offset: 8 (Method*)
   // + 52 = 60.
-  ptrResult callingPkgRes = readArtStackCompressedRef(ctx, 60);
+  ptrResult callingPkgRes = readArtStackCompressedRef(ctx, 60 + stub_size);
   if (callingPkgRes.error < 0) {
     output->error_code = callingPkgRes.error;
     bpf_ringbuf_submit(output, 0);
@@ -136,6 +141,7 @@ int uprobe_bind_service_locked(struct pt_regs* ctx) {
 
 SEC("uprobe/set_component_enabled_setting")
 int uprobe_set_component_enabled_setting(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   (void)ctx;
   struct ComponentEnabledSetting* output =
       bpf_ringbuf_reserve(&ComponentEnabledSetting_output_buf,
