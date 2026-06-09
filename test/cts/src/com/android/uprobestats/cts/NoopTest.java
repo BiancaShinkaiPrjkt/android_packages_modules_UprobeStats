@@ -34,7 +34,6 @@ public class NoopTest {
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
     @Test
-    @RequiresFlagsEnabled(android.security.Flags.FLAG_DYNAMIC_INSTRUMENTATION_API)
     @NonApiTest(
             exemptionReasons = {},
             justification =
