@@ -33,6 +33,7 @@ struct {
 
 SEC("uprobe/set_uid_temp_allowlist_state")
 int uprobe_set_uid_temp_allowlist_state(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct SetUidTempAllowlistStateRecord* output = bpf_ringbuf_reserve(
       &set_uid_temp_allowlist_state_records, sizeof(*output), 0);
   if (output == NULL) return 1;
@@ -54,6 +55,11 @@ int uprobe_set_uid_temp_allowlist_state(struct pt_regs* ctx) {
 
 SEC("uprobe/update_device_idle_temp_allowlist")
 int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  bool is_jit = is_jit_probe(cookie);
+  uint32_t stub_size = is_jit ? getArg64(ctx, 0).val : 0;
+
   struct UpdateDeviceIdleTempAllowlistRecord* output = bpf_ringbuf_reserve(
       &update_device_idle_temp_allowlist_records, sizeof(*output), 0);
   if (output == NULL) return 1;
@@ -99,7 +105,7 @@ int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
   // Preceding 7 arguments take 4 bytes each, except durationMs which takes 8
   // bytes (6 * 4 + 8 = 32 bytes). ART frame offset for callingUid: 8 (Method*)
   // + 32 + 4 (reason) = 44.
-  i32Result callingUidRes = readArtStack32(ctx, 44);
+  i32Result callingUidRes = readArtStack32(ctx, 44 + stub_size);
 
   if (typeRes.error < 0 || reasonRes.error < 0 || callingUidRes.error < 0) {
     bpf_ringbuf_discard(output, 0);
@@ -114,7 +120,7 @@ int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
   // Preceding 6 arguments take 4 bytes each, except durationMs which takes 8
   // bytes (5 * 4 + 8 = 28 bytes). ART frame offset for reason: 8 (Method*) + 28
   // + 4 (reasonCode) = 40.
-  readStringFromArtStack(ctx, MAX_STRING_LENGTH, 40, output->reason);
+  readStringFromArtStack(ctx, MAX_STRING_LENGTH, 40 + stub_size, output->reason);
 
   bpf_ringbuf_submit(output, 0);
   return 0;
@@ -122,6 +128,7 @@ int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
 
 SEC("uprobe/set_pid")
 int uprobe_set_pid(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct ProcessChange* output =
       bpf_ringbuf_reserve(&process_change_output_buf, sizeof(*output), 0);
   if (output == NULL) return 1;
@@ -157,6 +164,7 @@ int uprobe_set_pid(struct pt_regs* ctx) {
 
 SEC("uprobe/make_active")
 int uprobe_make_active(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct ProcessChange* output =
       bpf_ringbuf_reserve(&process_change_output_buf, sizeof(*output), 0);
   if (output == NULL) return 1;
@@ -191,6 +199,7 @@ int uprobe_make_active(struct pt_regs* ctx) {
 
 SEC("uprobe/on_process_active")
 int uprobe_on_process_active(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct ProcessChange* output =
       bpf_ringbuf_reserve(&process_change_output_buf, sizeof(*output), 0);
   if (output == NULL) return 1;

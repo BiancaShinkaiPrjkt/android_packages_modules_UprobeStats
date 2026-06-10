@@ -36,6 +36,7 @@ struct {
 // boolean android.os.Binder.execTransactInternal(int code, long dataObj, long replyObj, int flags)
 SEC("uprobe/binder_exec_transact_internal")
 int uprobe_binder_exec_transact_internal(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   u64Result codeRes = getArg64(ctx, 2);
   if (codeRes.error < 0 || codeRes.val != kTransceiveTransactionCode) return 0;
 
@@ -69,6 +70,7 @@ int uprobe_binder_exec_transact_internal(struct pt_regs* ctx) {
 //     int nativeHandle, byte[] data, boolean raw)
 SEC("uprobe/nfc_transceive")
 int uprobe_nfc_transceive(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   uint32_t tid = bpf_get_current_pid_tgid();
   int* uidPtr = bpf_map_lookup_elem(&tid_to_uid, &tid);
   if (uidPtr == NULL) return 0;

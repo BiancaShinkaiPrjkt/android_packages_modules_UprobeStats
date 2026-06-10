@@ -5,7 +5,7 @@ use crate::{
     config_resolver::ResolvedTask,
     string::bytes_as_str,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use log::{debug, trace};
 use uprobestats_bpf_structs::{StartActivityAsUser, UpdateDeviceIdleTempAllowlistRecord};
 
@@ -26,7 +26,14 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for JitHandler<A> {
         let api_method_identifier = task.resolved_probes[0].offsets.method_identifier();
         debug!(
             "StartActivityAsUser: method_identifier={}, api_method_identifier={}, calling_package={}, request_code={}, start_flags={}, user_id={}, validate_incoming_user={}, x0={}",
-            method_identifier, api_method_identifier, calling_package, item.request_code, item.start_flags,item.user_id, item.validate_incoming_user, item.x0
+            method_identifier,
+            api_method_identifier,
+            calling_package,
+            item.request_code,
+            item.start_flags,
+            item.user_id,
+            item.validate_incoming_user,
+            item.x0
         );
 
         // This BPF is used for a test, but we don't have a way in the java_host_test
@@ -34,7 +41,14 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for JitHandler<A> {
         // (the only other thing we could do is write true/false to a test statsd atom...meh)
         #[cfg(target_pointer_width = "32")]
         let method_identifier = method_identifier as u64;
-        assert_eq!(api_method_identifier, method_identifier);
+        // Strip TBI/MTE tag bits (top 8 bits) for robust comparison on 64-bit archs
+        let canonical_api_id = api_method_identifier & 0x00FFFFFFFFFFFFFFu64;
+        let canonical_method_id = method_identifier & 0x00FFFFFFFFFFFFFFu64;
+        assert_eq!(
+            canonical_api_id, canonical_method_id,
+            "JIT method identifier mismatch! expected={:#x} (canonical={:#x}), got={:#x} (canonical={:#x})",
+            api_method_identifier, canonical_api_id, method_identifier, canonical_method_id
+        );
 
         let Some(ref statsd_logging_config) = task.statsd_logging_config else {
             return Ok(());
@@ -78,7 +92,8 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for AotHandler<A> {
     ) -> Result<()> {
         let method_identifier = item.method_identifier;
         let api_method_identifier = task.resolved_probes[0].offsets.method_identifier();
-        debug!("UpdateDeviceIdleTempAllowlistRecord: method_identifier={}, api_method_identifier={}, changing_uid={}, adding={}, duration_ms={}, type={}, reason_code={}, reason={}, calling_uid={}",
+        debug!(
+            "UpdateDeviceIdleTempAllowlistRecord: method_identifier={}, api_method_identifier={}, changing_uid={}, adding={}, duration_ms={}, type={}, reason_code={}, reason={}, calling_uid={}",
             method_identifier,
             api_method_identifier,
             item.changing_uid,
@@ -95,7 +110,14 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for AotHandler<A> {
         // (the only other thing we could do is write true/false to a test statsd atom...meh)
         #[cfg(target_pointer_width = "32")]
         let method_identifier = method_identifier as u64;
-        assert_eq!(api_method_identifier, method_identifier);
+        // Strip TBI/MTE tag bits (top 8 bits) for robust comparison on 64-bit archs
+        let canonical_api_id = api_method_identifier & 0x00FFFFFFFFFFFFFFu64;
+        let canonical_method_id = method_identifier & 0x00FFFFFFFFFFFFFFu64;
+        assert_eq!(
+            canonical_api_id, canonical_method_id,
+            "AOT method identifier mismatch! expected={:#x} (canonical={:#x}), got={:#x} (canonical={:#x})",
+            api_method_identifier, canonical_api_id, method_identifier, canonical_method_id
+        );
 
         let Some(ref statsd_logging_config) = task.statsd_logging_config else {
             return Ok(());

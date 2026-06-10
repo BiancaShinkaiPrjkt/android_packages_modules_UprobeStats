@@ -21,7 +21,6 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assume.assumeTrue;
 
 import android.cts.statsdatom.lib.AtomTestUtils;
-import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.host.HostFlagsValueProvider;
 
@@ -57,9 +56,6 @@ public class ArtTest extends BaseHostJUnit4Test {
     static long COM_ANDROID_UPROBESTATS_DISRUPTIVE_PACKAGE_NAME_HASH = -576996686495794312L;
 
     @Test
-    @RequiresFlagsEnabled({
-        com.android.art.rw.flags.Flags.FLAG_DYNAMIC_INSTRUMENTATION_METHOD_ENTRY_HOOK,
-    })
     public void fetchValuesFromRegistersAndStack_jit() throws Exception {
         assumeTrue(CpuFeatures.isArm64(getDevice()));
 

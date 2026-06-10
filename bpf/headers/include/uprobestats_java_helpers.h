@@ -17,6 +17,8 @@
 
 #include "uprobestats_bpf_core.h"
 #include "uprobestats_string_helpers.h"
+#include "uprobestats_bpf_structs.h"
+
 
 /**
  * Android Runtime (ART) memory layout constants used universally across
@@ -120,7 +122,7 @@ getArgCompressedRef(struct pt_regs* ctx, unsigned int position) {
  */
 static __always_inline __attribute__((unused)) ptrResult
 readArtStackCompressedRef(struct pt_regs* ctx, int precedingArgsFrameOffset) {
-  return readCompressedRef((void*)PT_REGS_SP(ctx) + precedingArgsFrameOffset +
+  return readCompressedRef((char*)PT_REGS_SP(ctx) + precedingArgsFrameOffset +
                            getArtStackBias());
 }
 
@@ -154,7 +156,7 @@ static __always_inline __attribute__((unused)) int readString(
   }
   uint32_t count = 0;
   int ret = bpf_probe_read_user(&count, sizeof(count),
-                                jstring + kJavaStringCountOffset);
+                                (char*)jstring + kJavaStringCountOffset);
   if (ret < 0) return ret;
 
   // Explicitly validate compression state. 0 = kCompressed (Latin-1).
@@ -169,7 +171,7 @@ static __always_inline __attribute__((unused)) int readString(
   uint32_t len = count >> 1;
   uint32_t readLen = maxLength - 1 < len ? maxLength - 1 : len;
 
-  ret = bpf_probe_read_user(dest, readLen, jstring + kJavaStringValueOffset);
+  ret = bpf_probe_read_user(dest, readLen, (char*)jstring + kJavaStringValueOffset);
   if (ret < 0) return ret;
 
   dest[readLen] = '\0';
@@ -207,13 +209,13 @@ static __always_inline __attribute__((unused)) int readByteArray(
   }
   uint32_t actualLen = 0;
   int ret = bpf_probe_read_user(&actualLen, sizeof(actualLen),
-                                jarray + kJavaArrayLengthOffset);
+                                (char*)jarray + kJavaArrayLengthOffset);
   if (ret < 0) return ret;
 
   uint32_t readLen = actualLen > maxLength ? maxLength : actualLen;
   *outLength = readLen;
 
-  return bpf_probe_read_user(dest, readLen, jarray + kJavaArrayDataOffset);
+  return bpf_probe_read_user(dest, readLen, (char*)jarray + kJavaArrayDataOffset);
 }
 
 /**
@@ -272,6 +274,52 @@ static __always_inline __attribute__((unused)) uint8_t* getJitMethodStackFrame(
   u64Result arg = getArg64(ctx, 0);
   if (arg.error < 0) return NULL;
   return (uint8_t*)PT_REGS_SP(ctx) + arg.val;
+}
+
+/**
+ * is_jit_probe - Checks if the given 64-bit uprobe cookie corresponds to JIT mode.
+ */
+static __always_inline __attribute__((unused)) bool is_jit_probe(uint64_t cookie) {
+  return (cookie & UPROBE_COOKIE_JIT_FLAG) != 0;
+}
+
+/**
+ * get_method_identifier - Extracts the canonical 56-bit expected Method address
+ * from the uprobe cookie, stripping MTE/TBI tag bits.
+ */
+static __always_inline __attribute__((unused)) uint64_t get_method_identifier(uint64_t cookie) {
+  return cookie & UPROBE_COOKIE_ID_MASK;
+}
+
+/**
+ * should_filter_probe - Evaluates the attached Uprobe Cookie against the runtime
+ * context to isolate multiplexed JIT stub execution cross-talk.
+ *
+ * Returns 0 (ALLOW) or 1 (FILTER).
+ */
+static __always_inline __attribute__((unused)) int should_filter_probe(struct pt_regs* ctx) {
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  if (cookie == 0) {
+    return 0; // Allow by default if no cookie is attached
+  }
+
+  if (!is_jit_probe(cookie)) {
+    return 0; // AOT execution proceeds immediately
+  }
+
+  // JIT Path: Read ArtMethod* from SP[0]
+  u64Result art_method_res = readArtStack64(ctx, 0);
+  if (art_method_res.error != 0) {
+    return 1; // Defensive filter
+  }
+  uint64_t actual_art_method = art_method_res.val;
+  uint64_t canonical_actual = actual_art_method & UPROBE_COOKIE_ID_MASK;
+  uint64_t expected_id = get_method_identifier(cookie);
+
+  if (expected_id == canonical_actual) {
+    return 0; // Match
+  }
+  return 1; // Filter multiplexed cross-talk
 }
 
 /**

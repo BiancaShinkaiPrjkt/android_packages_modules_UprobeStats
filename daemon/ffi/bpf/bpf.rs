@@ -16,7 +16,7 @@
 
 //! Functions to interact with BPF through C FFI.
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use std::{
     ffi::c_void,
     fmt::Debug,
@@ -25,9 +25,9 @@ use std::{
     os::fd::{FromRawFd, OwnedFd},
 };
 use uprobestats_bpf_bindgen::{
-    bpfMapClose, bpfMapDeleteElem, bpfMapGetFirstKey, bpfMapLookupElem, bpfMapOpenExclusiveRW,
-    bpfMapUpdateElem, bpfPerfEventOpen, bpfRingBufCreate, bpfRingBufDestroy, bpfRingBufDiscard,
-    bpfRingBufPoll, BpfMapHandle, BpfRingBufHandle,
+    BpfMapHandle, BpfRingBufHandle, bpfMapClose, bpfMapDeleteElem, bpfMapGetFirstKey,
+    bpfMapLookupElem, bpfMapOpenExclusiveRW, bpfMapUpdateElem, bpfPerfEventOpen,
+    bpfPerfEventOpenLink, bpfRingBufCreate, bpfRingBufDestroy, bpfRingBufDiscard, bpfRingBufPoll,
 };
 use uprobestats_c_string::c_string;
 
@@ -128,8 +128,61 @@ pub fn bpf_perf_event_open(
     // SAFETY: `filename` and `bpf_program_path` are valid by virtue of being derived from a `CString`.
     let fd = unsafe { bpfPerfEventOpen(filename.as_ptr(), offset, pid, bpf_program_path.as_ptr()) };
     ensure!(fd >= 0, "Failed to attach BPF. Error code: {}", fd);
-    // SAFETY: `bpfPerfEventOpen` returns a valid file descriptor on success. We have checked that the operation was successful.
+    // SAFETY: `bpfPerfEventOpen` returns a valid file descriptor on success.
+    // We have checked that the operation was successful.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// A RAII lifecycle wrapper for a paired `perf_event` descriptor and an optional BPF Link descriptor.
+/// Automatically detaches and cleans up when dropped.
+#[derive(Debug)]
+pub struct BpfUprobeLink {
+    _perf_event_fd: OwnedFd,
+    _link_fd: Option<OwnedFd>,
+}
+
+impl BpfUprobeLink {
+    /// Creates a fallback wrapper managing only a perf event fd (legacy mode).
+    pub fn new_legacy(perf_event_fd: OwnedFd) -> Self {
+        Self { _perf_event_fd: perf_event_fd, _link_fd: None }
+    }
+}
+
+/// Attaches the eBPF program utilizing modern BPF Link (`bpf_link`) semantics
+/// to associate a 64-bit integer uprobe cookie to the attachment point.
+pub fn bpf_perf_event_open_link(
+    filename: String,
+    offset: i32,
+    pid: i32,
+    bpf_program_path: String,
+    cookie: u64,
+) -> Result<BpfUprobeLink> {
+    let filename = c_string(&filename)?;
+    let bpf_program_path = c_string(&bpf_program_path)?;
+    let mut link_fd: std::os::raw::c_int = 0;
+    // SAFETY: `filename` and `bpf_program_path` are valid by virtue of being
+    // derived from a `CString`.
+    // link_fd is passed as a valid mutable pointer to be updated on success.
+    let fd = unsafe {
+        bpfPerfEventOpenLink(
+            filename.as_ptr(),
+            offset,
+            pid,
+            bpf_program_path.as_ptr(),
+            cookie,
+            &mut link_fd,
+        )
+    };
+    ensure!(fd >= 0, "Failed to attach BPF Link perf event. Error code: {}", fd);
+    ensure!(link_fd >= 0, "Failed to create BPF Link. Link fd: {}", link_fd);
+    Ok(BpfUprobeLink {
+        // SAFETY: `fd` is verified to be a valid, non-negative file descriptor
+        // returned by the kernel.
+        _perf_event_fd: unsafe { OwnedFd::from_raw_fd(fd) },
+        // SAFETY: `link_fd` is verified to be a valid, non-negative file
+        // descriptor returned by the kernel.
+        _link_fd: Some(unsafe { OwnedFd::from_raw_fd(link_fd) }),
+    })
 }
 
 /// Flags for `bpf_map_update_elem`.

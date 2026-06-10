@@ -95,6 +95,7 @@ static __always_inline int record_bitmap_creation(uint32_t width,
 
 SEC("uprobe/bitmap_creation_for_snapshot")
 int uprobe_bitmap_creation_for_snapshot(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   u64Result width = getArg64(ctx, 4);
   u64Result height = getArg64(ctx, 5);
   u64Result wrapper = getArg64(ctx, 3);  // Full 64-bit native pointer handle!
@@ -104,6 +105,7 @@ int uprobe_bitmap_creation_for_snapshot(struct pt_regs* ctx) {
 
 SEC("uprobe/apply_free_function")
 int uprobe_apply_free_function(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   void* this_ptr = getArgCompressedRef(ctx, 1).ptr;
   if (this_ptr == NULL) return 0;
 
@@ -130,6 +132,7 @@ int uprobe_apply_free_function(struct pt_regs* ctx) {
 
 SEC("uprobe/activity_perform_start")
 int uprobe_activity_perform_start(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   void* this_ptr = getArgCompressedRef(ctx, 1).ptr;
   if (this_ptr == NULL) return 0;
 
@@ -155,6 +158,7 @@ int uprobe_activity_perform_start(struct pt_regs* ctx) {
 
 SEC("uprobe/create_scaled_bitmap")
 int uprobe_create_scaled_bitmap(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
   struct BitmapEvent* event =
       bpf_ringbuf_reserve(&output, sizeof(struct BitmapEvent), 0);
   if (event == NULL) return 1;

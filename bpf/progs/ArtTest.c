@@ -28,13 +28,25 @@ struct {
 
 SEC("uprobe/update_device_idle_temp_allowlist")
 int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) {
+    bpf_printk("JETS_INVESTIGATE: Filtered JIT cross-talk in AOT BPF!");
+    return 0;
+  }
+  bpf_printk("JETS_INVESTIGATE: Passed cookie filter in AOT BPF (ALLOW)");
+
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  bool is_jit = is_jit_probe(cookie);
+  uint32_t stub_size = is_jit ? getArg64(ctx, 0).val : 0;
+
   struct UpdateDeviceIdleTempAllowlistRecord* output =
       bpf_ringbuf_reserve(&output_buf_aot, sizeof(*output), 0);
   if (output == NULL) return 1;
 
-  // For AOT code we're instrumenting the method directly.
-  // Identifier is just the pc.
-  output->method_identifier = PT_REGS_IP(ctx);
+  if (is_jit) {
+    output->method_identifier = readArtStack64(ctx, 0).val;
+  } else {
+    output->method_identifier = PT_REGS_IP(ctx);
+  }
 
   // Registers 3, 4, 5 always hold basic numerical args across x86 and Arm64 for
   // virtual calls
@@ -67,12 +79,12 @@ int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
   // On both ARM64 and x86_64, reason (arg 6) spills to the stack.
   // Preceding 6 arguments take 4 bytes each, except durationMs which takes 8 bytes (5 * 4 + 8 = 28 bytes).
   // ART frame offset for reason: 8 (Method*) + 28 + 4 (reasonCode) = 40.
-  readStringFromArtStack(ctx, MAX_STRING_LENGTH, 40, output->reason);
+  readStringFromArtStack(ctx, MAX_STRING_LENGTH, 40 + stub_size, output->reason);
 
   // On both ARM64 and x86_64, callingUid (arg 7) spills to the stack.
   // Preceding 7 arguments take 4 bytes each, except durationMs which takes 8 bytes (6 * 4 + 8 = 32 bytes).
   // ART frame offset for callingUid: 8 (Method*) + 32 + 4 (reason) = 44.
-  output->calling_uid = readArtStack32(ctx, 44).val;
+  output->calling_uid = readArtStack32(ctx, 44 + stub_size).val;
 
   bpf_ringbuf_submit(output, 0);
   return 0;
@@ -80,6 +92,12 @@ int uprobe_update_device_idle_temp_allowlist(struct pt_regs* ctx) {
 
 SEC("uprobe/start_activity_as_user")
 int uprobe_start_activity_as_user(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) {
+    bpf_printk("JETS_DEBUG: Filtered multiplexed JIT trigger!");
+    return 0;
+  }
+  bpf_printk("JETS_DEBUG: Passed uprobe cookie filter (ALLOW)");
+
   struct StartActivityAsUser* output =
       bpf_ringbuf_reserve(&output_buf_jit, sizeof(*output), 0);
   if (output == NULL) return 1;

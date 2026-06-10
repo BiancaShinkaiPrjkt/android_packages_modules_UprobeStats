@@ -118,6 +118,60 @@ int bpfPerfEventOpen(const char *filename, int offset, int pid,
   return perfEventFd.release();
 }
 
+int bpfPerfEventOpenLink(const char *filename, int offset, int pid,
+                         const char *bpfProgramPath, uint64_t cookie,
+                         int *link_fd_out) {
+  android::base::unique_fd bpfProgramFd(
+      android::bpf::retrieveProgram(bpfProgramPath));
+  if (bpfProgramFd < 0) {
+    LOG(ERROR) << "retrieveProgram failed";
+    return -1;
+  }
+  std::string typeStr;
+  if (!android::base::ReadFileToString(PMU_TYPE_FILE, &typeStr)) {
+    LOG(ERROR) << "Failed to open pmu type file";
+    return -1;
+  }
+  int pmu_type = (int)strtol(typeStr.c_str(), NULL, 10);
+  struct perf_event_attr attr = {};
+  attr.sample_period = 1;
+  attr.wakeup_events = 1;
+  attr.config2 = offset;
+  attr.size = sizeof(attr);
+  attr.type = pmu_type;
+  attr.config1 = android::bpf::ptr_to_u64((void *)filename);
+  attr.exclude_kernel = true;
+
+  android::base::unique_fd perfEventFd(syscall(__NR_perf_event_open, &attr, pid,
+                                               /*cpu=*/-1,
+                                               /* group_fd=*/-1, PERF_FLAG_FD_CLOEXEC));
+  if (perfEventFd < 0) {
+    LOG(ERROR) << "syscall(__NR_perf_event_open) failed. error: " << strerror(errno);
+    return -1;
+  }
+
+  union bpf_attr bpf_link_attr = {};
+  bpf_link_attr.link_create.prog_fd = bpfProgramFd.get();
+  bpf_link_attr.link_create.target_fd = perfEventFd.get();
+  bpf_link_attr.link_create.attach_type = BPF_PERF_EVENT;
+  bpf_link_attr.link_create.perf_event.bpf_cookie = cookie;
+
+  android::base::unique_fd linkFd(syscall(__NR_bpf, BPF_LINK_CREATE, &bpf_link_attr,
+                                          sizeof(bpf_link_attr)));
+  if (linkFd < 0) {
+    LOG(ERROR) << "syscall(__NR_bpf, BPF_LINK_CREATE) failed. error: " << strerror(errno);
+    return -1;
+  }
+
+  if (ioctl(perfEventFd.get(), PERF_EVENT_IOC_ENABLE, 0) < 0) {
+    LOG(ERROR) << "PERF_EVENT_IOC_ENABLE failed. error: " << strerror(errno);
+    return -1;
+  }
+
+  *link_fd_out = linkFd.release();
+  return perfEventFd.release();
+}
+
 struct BpfMapHandle {
   android::base::unique_fd map_fd;
 };
