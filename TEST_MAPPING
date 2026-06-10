@@ -13,7 +13,10 @@
             "name": "uprobestats-core-test"
         },
         {
-            "name": "uprobestats_bpf_headers_test"
+            "name": "uprobestats_bpf_headers_test_arm64"
+        },
+        {
+            "name": "uprobestats_bpf_headers_test_x86"
         },
         {
             "name": "CtsPerfAtomHostTestCases",
@@ -38,7 +41,10 @@
             "name": "uprobestats-core-test"
         },
         {
-            "name": "uprobestats_bpf_headers_test"
+            "name": "uprobestats_bpf_headers_test_arm64"
+        },
+        {
+            "name": "uprobestats_bpf_headers_test_x86"
         },
         {
             "name": "CtsPerfAtomHostTestCases",
