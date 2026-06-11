@@ -361,6 +361,7 @@ mod tests {
         atom::{CodegenAtom, test::TestAtomWriter},
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
+    use libc::c_char;
     use std::{collections::HashSet, time::Duration};
 
     fn create_dummy_task() -> ResolvedTask {
@@ -376,10 +377,10 @@ mod tests {
 
     fn create_java_string_bytes(s: &str) -> uprobestats_bpf_structs::JavaStringBytes {
         let bytes = s.as_bytes();
-        let mut data = [0i8; 128];
+        let mut data = [0; 128];
         for (i, &b) in bytes.iter().enumerate() {
             if i < 128 {
-                data[i] = b as i8;
+                data[i] = b as c_char;
             }
         }
         uprobestats_bpf_structs::JavaStringBytes {
