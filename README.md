@@ -130,12 +130,18 @@ Comprehensive testing infrastructure.
 
 ## How it Works
 
-1.  **Configuration**: A `UprobestatsConfig` is delivered from the Server to Statsd and then to UprobeStats. The integration test exercises the statsd -> uprobestats pipeline.
-2.  **Resolution**: The Daemon (`daemon/`) fetches offsets for Java methods using a custom API built with the Android Runtime (ART) called `DynamicInstrumentationManagerService`.
-3.  **Attachment**: The Daemon loads the BPF programs (`bpf_progs/`) and attaches them to the resolved offsets using the kernel's `perf_event_open` API.
+1.  **Configuration**: A `UprobestatsConfig` is delivered from the Server to
+    Statsd and then to UprobeStats.
+2.  **Resolution**: The Daemon (`daemon/`) fetches offsets for Java methods
+    (both AOT and JIT compilation types) using a custom API built with the
+    Android Runtime (ART) called `DynamicInstrumentationManagerService`.
+3.  **Attachment**: The Daemon loads the BPF programs (`bpf_progs/`) and
+    attaches them to the resolved offsets using the kernel's `perf_event_open`
+    API.
 4.  **Collection**:
     *   **BPF Maps**: The BPF programs write data (timestamps, arguments) into
-        BPF ring buffers.
+        BPF ring buffers. Java string arguments are copied using the
+        `JavaStringBytes` format to preserve encoding information.
     *   **Polling**: The Daemon polls these maps
         (`daemon/android/bpf_handler.rs`).
 5.  **Reporting**:

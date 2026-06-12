@@ -23,6 +23,44 @@ processes. This approach has specific advantages and constraints:
 -   **Argument Mutations**: Changes made to arguments during function execution.
 -   **Return Values**: The value returned by the function.
 
+## JIT Support and Uprobe Cookie Filtering
+
+UprobeStats supports dynamically instrumenting JIT-compiled Java methods.
+However, JIT compilation introduces a challenge: multiple Java methods may
+share the same entry-point stub or have their compiled code re-used, causing
+"multiplexed cross-talk" where a probe attached to one method gets triggered
+by another.
+
+To resolve this, UprobeStats utilizes Uprobe Cookies:
+
+1.  **Cookie Attachment**: When attaching a uprobe to a JITted method, the
+    userspace daemon encodes the target method's unique `ArtMethod*` pointer as
+    an attach cookie (`UPROBE_COOKIE_JIT_FLAG` is set).
+2.  **BPF-Side Filtering**: The BPF program must call `should_filter_probe(ctx)`
+    at entry. This helper retrieves the cookie, and if it is a JIT probe,
+    extracts the actual `ArtMethod*` from the top of the stack (`SP[0]`) to
+    compare it against the expected method identifier in the cookie.
+    Mismatched calls are discarded early.
+3.  **Stack Layout Adjustments**: JIT-compiled frames might have a different
+    layout. The BPF code must query the JIT stub size (`stub_size = is_jit ?
+    getArg64(ctx, 0).val : 0`) and offset all stack-based argument reads
+    accordingly (e.g., `stack_offset + stub_size`).
+
+## String Capture via `JavaStringBytes`
+
+Historically, BPF programs attempted to extract Java strings into flat character
+arrays. This was prone to encoding issues (e.g., UTF-16 strings) and did not
+cleanly handle truncation.
+
+UprobeStats transitioned to using the `JavaStringBytes` container:
+
+-   BPF programs read Java strings using `readJavaStringAsBytes(jstring,
+    maxDataLength, &dest)` (or stack-based equivalent).
+-   This structure copies the raw bytes along with metadata: `encoding` (Latin-1
+    vs UTF-16) and `original_char_count`.
+-   The userspace daemon decodes `JavaStringBytes` into a Rust String, handling
+    any truncation or character set translation safely.
+
 ## Resolution & ART Integration
 
 UprobeStats fetches offsets for Java methods using a custom API built with the

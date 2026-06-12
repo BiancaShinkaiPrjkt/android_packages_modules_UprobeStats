@@ -88,13 +88,14 @@ pub fn java_string_bytes_as_string(jsb: &JavaStringBytes) -> Result<Cow<'_, str>
 #[cfg(test)]
 mod test {
     use super::*;
+    use libc::c_char;
     use uprobestats_bpf_structs::JavaStringBytes;
 
     fn create_java_string_bytes(encoding: u32, bytes: &[u8]) -> JavaStringBytes {
-        let mut data = [0i8; 128];
+        let mut data = [0; 128];
         for (i, &b) in bytes.iter().enumerate() {
             if i < 128 {
-                data[i] = b as i8;
+                data[i] = b as c_char;
             }
         }
         let char_count = if encoding == 0 { bytes.len() } else { bytes.len() / 2 };
