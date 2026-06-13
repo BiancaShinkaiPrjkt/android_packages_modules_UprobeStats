@@ -330,9 +330,9 @@ where
             let is_jit = probe.offsets.container_path.ends_with(JIT_CONTAINER_EXTENSION);
             let identifier = probe.offsets.method_identifier();
             let cookie = if is_jit {
-                (identifier & (UPROBE_COOKIE_ID_MASK as u64)) | (UPROBE_COOKIE_JIT_FLAG as u64)
+                (identifier & UPROBE_COOKIE_ID_MASK) | (UPROBE_COOKIE_JIT_FLAG as u64)
             } else {
-                identifier & (UPROBE_COOKIE_ID_MASK as u64)
+                identifier & UPROBE_COOKIE_ID_MASK
             };
             let fd = task_interface
                 .attach_uprobe(
