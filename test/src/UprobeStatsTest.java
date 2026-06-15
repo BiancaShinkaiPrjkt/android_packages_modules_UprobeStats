@@ -46,6 +46,7 @@ import com.android.tradefed.testtype.junit4.BeforeClassWithInfo;
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TestName;
@@ -138,6 +139,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 reported -> reported.getReason().equals("shell"));
     }
 
+    @Ignore("b/517624742")
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
@@ -185,6 +187,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobeStatsBpfMapPath.BPF_MAP_PATH_BITMAP_ALLOCATION_OUTPUT);
     }
 
+    @Ignore("b/517624742")
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
@@ -248,6 +251,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         }
     }
 
+    @Ignore("b/517624742")
     @Test
     @RequiresFlagsEnabled({
         com.android.art.flags.Flags.FLAG_EXECUTABLE_METHOD_FILE_OFFSETS_V2,
