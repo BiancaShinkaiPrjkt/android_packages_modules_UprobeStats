@@ -117,7 +117,6 @@ public class DynamicInstrumentationEventServiceTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.security.Flags.FLAG_DYNAMIC_INSTRUMENTATION_API)
     public void testLaunchConsumer() throws Exception {
         mContext.startActivity(
                 new Intent()
@@ -127,7 +126,6 @@ public class DynamicInstrumentationEventServiceTest {
 
     @Test
     @EnsureHasPermission({DYNAMIC_INSTRUMENTATION, INTERACT_ACROSS_USERS_FULL})
-    @RequiresFlagsEnabled(android.security.Flags.FLAG_DYNAMIC_INSTRUMENTATION_API)
     public void testReceiveEventWithFlush() throws Exception {
         DynamicInstrumentationEventSender sender =
                 mContext.getSystemService(DynamicInstrumentationEventSender.class);
@@ -174,7 +172,6 @@ public class DynamicInstrumentationEventServiceTest {
 
     @Test
     @EnsureHasPermission({DYNAMIC_INSTRUMENTATION, INTERACT_ACROSS_USERS_FULL})
-    @RequiresFlagsEnabled(android.security.Flags.FLAG_DYNAMIC_INSTRUMENTATION_API)
     public void testReceiveEventWithoutFlush() throws Exception {
         DynamicInstrumentationEventSender sender =
                 mContext.getSystemService(DynamicInstrumentationEventSender.class);
