@@ -454,7 +454,7 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
         }
         BpfMap::KeepAliveOutputBuf => uprobestats_flags_rust::keepalive_wakelock_abuse(),
         BpfMap::NfcTransceiveOutputBuf => uprobestats_flags_rust::nfc_transceive(),
-        BpfMap::ProcessManagementOutputBuf
+        BpfMap::ProcessManagementSetUidTempAllowlistStateRecords
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
         | BpfMap::GenericInstrumentationCallDetailBuf
         | BpfMap::GenericInstrumentationCallTimestampBuf => true,

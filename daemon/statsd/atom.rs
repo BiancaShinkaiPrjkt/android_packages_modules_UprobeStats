@@ -88,7 +88,7 @@ fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
         BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
         // These two are used in tests, but not actively used in production (thus, mapping to Unspecified).
         // Keep the compiler happy until we can delete them.
-        BpfMap::ProcessManagementOutputBuf
+        BpfMap::ProcessManagementSetUidTempAllowlistStateRecords
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
             UprobeStatsBpfMapPathUnspecified
         }
@@ -172,7 +172,7 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
         BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
         // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).
         // Keep the compiler happy until we can delete them.
-        BpfMap::ProcessManagementOutputBuf
+        BpfMap::ProcessManagementSetUidTempAllowlistStateRecords
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
             UprobeStatsBpfMapPathUnspecified
         }
