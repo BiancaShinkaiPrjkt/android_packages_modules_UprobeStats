@@ -19,6 +19,9 @@
             "name": "uprobestats_bpf_headers_test_x86"
         },
         {
+            "name": "uprobestats_bpf_smoke_test"
+        },
+        {
             "name": "CtsPerfAtomHostTestCases",
             "options": [
                 {
@@ -45,6 +48,9 @@
         },
         {
             "name": "uprobestats_bpf_headers_test_x86"
+        },
+        {
+            "name": "uprobestats_bpf_smoke_test"
         },
         {
             "name": "CtsPerfAtomHostTestCases",

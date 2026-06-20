@@ -54,7 +54,7 @@ bpf_sysfs_file!(map_GenericInstrumentation_call_detail_buf);
 bpf_sysfs_file!(map_GenericInstrumentation_call_timestamp_buf);
 bpf_sysfs_file!(map_KeepAlive_output_buf);
 bpf_sysfs_file!(map_NfcTransceive_nfc_output_buf);
-bpf_sysfs_file!(map_ProcessManagement_output_buf);
+bpf_sysfs_file!(map_ProcessManagement_set_uid_temp_allowlist_state_records);
 bpf_sysfs_file!(map_ProcessManagement_update_device_idle_temp_allowlist_records);
 
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_set_pid, internal);
@@ -66,7 +66,7 @@ bpf_sysfs_file!(map_NfcTransceive_tid_to_uid, internal);
 bpf_sysfs_file!(map_ProcessManagement_process_change_output_buf, internal);
 
 /// An enumeration of all BPF programs known to the uprobestats daemon, that it will accept from configuration.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::EnumIter)]
 pub enum BpfProgram {
     /// Accessibility.c
     /// Tracks runtime permission grants for accessibility.
@@ -249,7 +249,7 @@ impl BpfProgram {
 }
 
 /// An enumeration of all BPF maps known to the uprobestats daemon, that it will accept from configuration.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::EnumIter)]
 pub enum BpfMap {
     /// Ring buffer for accessibility events.
     AccessibilityOutputBuf,
@@ -276,7 +276,7 @@ pub enum BpfMap {
     /// Ring buffer for NFC transceive events.
     NfcTransceiveOutputBuf,
     /// Ring buffer for process management events.
-    ProcessManagementOutputBuf,
+    ProcessManagementSetUidTempAllowlistStateRecords,
     /// Ring buffer for device idle allowlist update events.
     ProcessManagementUpdateDeviceIdleTempAllowlistRecords,
 }
@@ -306,7 +306,9 @@ impl BpfMap {
             }
             Self::KeepAliveOutputBuf => MAP_KEEP_ALIVE_OUTPUT_BUF_PATH,
             Self::NfcTransceiveOutputBuf => MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_PATH,
-            Self::ProcessManagementOutputBuf => MAP_PROCESS_MANAGEMENT_OUTPUT_BUF_PATH,
+            Self::ProcessManagementSetUidTempAllowlistStateRecords => {
+                MAP_PROCESS_MANAGEMENT_SET_UID_TEMP_ALLOWLIST_STATE_RECORDS_PATH
+            }
             Self::ProcessManagementUpdateDeviceIdleTempAllowlistRecords => {
                 MAP_PROCESS_MANAGEMENT_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_RECORDS_PATH
             }
@@ -337,7 +339,9 @@ impl BpfMap {
             }
             MAP_KEEP_ALIVE_OUTPUT_BUF_FILENAME => Self::KeepAliveOutputBuf,
             MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_FILENAME => Self::NfcTransceiveOutputBuf,
-            MAP_PROCESS_MANAGEMENT_OUTPUT_BUF_FILENAME => Self::ProcessManagementOutputBuf,
+            MAP_PROCESS_MANAGEMENT_SET_UID_TEMP_ALLOWLIST_STATE_RECORDS_FILENAME => {
+                Self::ProcessManagementSetUidTempAllowlistStateRecords
+            }
             MAP_PROCESS_MANAGEMENT_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_RECORDS_FILENAME => {
                 Self::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
             }
@@ -347,6 +351,7 @@ impl BpfMap {
 }
 
 /// An enumeration of BPF programs that used internally by the uprobestats daemon, and are not valid in configuration.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::EnumIter)]
 pub enum InternalBpfProgram {
     /// Internal program for process management handler
     ProcessManagementSetPid,
@@ -372,7 +377,7 @@ impl InternalBpfProgram {
 }
 
 /// An enumeration of BPF maps that used internally by the uprobestats daemon, and are not valid in configuration.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::EnumIter)]
 pub enum InternalBpfMap {
     /// Internal bookkeeping map for the binder transaction handler
     BinderInterfaces,
@@ -393,4 +398,24 @@ impl InternalBpfMap {
             }
         }
     }
+}
+
+/// Returns a vector of all expected BPF sysfs paths.
+#[cfg(any(test, uprobestats_test))]
+pub fn all_bpf_sysfs_paths() -> Vec<&'static str> {
+    use strum::IntoEnumIterator;
+    let mut paths = Vec::new();
+    for prog in BpfProgram::iter() {
+        paths.push(prog.path());
+    }
+    for map in BpfMap::iter() {
+        paths.push(map.path());
+    }
+    for prog in InternalBpfProgram::iter() {
+        paths.push(prog.path());
+    }
+    for map in InternalBpfMap::iter() {
+        paths.push(map.path());
+    }
+    paths
 }

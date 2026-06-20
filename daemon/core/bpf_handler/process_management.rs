@@ -6,7 +6,7 @@ use crate::{
     config_resolver::ResolvedTask,
     string::bytes_as_str,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use log::{debug, trace};
 use uprobestats_bpf_structs::{
     SetUidTempAllowlistStateRecord, UpdateDeviceIdleTempAllowlistRecord,
@@ -21,7 +21,7 @@ pub struct SetUidTempAllowlistStateRecordHandler<A> {
 // SAFETY: `SetUidTempAllowlistStateRecord` is a struct defined in the given `MAP.path()`, and is guaranteed to match the
 // layout of the corresponding C struct.
 unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for SetUidTempAllowlistStateRecordHandler<A> {
-    const MAP: BpfMap = BpfMap::ProcessManagementOutputBuf;
+    const MAP: BpfMap = BpfMap::ProcessManagementSetUidTempAllowlistStateRecords;
     type T = SetUidTempAllowlistStateRecord;
     fn on_item(
         &mut self,
@@ -107,7 +107,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler
 mod test {
     use super::*;
     use crate::{
-        atom::{test::TestAtomWriter, Field, UnstructuredAtom, Value},
+        atom::{Field, UnstructuredAtom, Value, test::TestAtomWriter},
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
     use anyhow::Result;
@@ -161,8 +161,8 @@ mod test {
     }
 
     #[test]
-    fn set_uid_temp_allowlist_state_record_handler_no_logging_config_does_not_write_atom(
-    ) -> Result<()> {
+    fn set_uid_temp_allowlist_state_record_handler_no_logging_config_does_not_write_atom()
+    -> Result<()> {
         let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
         let mut handler = SetUidTempAllowlistStateRecordHandler { writer: atom_writer };
         let task = create_task_without_logging_config();
@@ -216,8 +216,8 @@ mod test {
     }
 
     #[test]
-    fn update_device_idle_temp_allowlist_record_handler_no_logging_config_does_not_write_atom(
-    ) -> Result<()> {
+    fn update_device_idle_temp_allowlist_record_handler_no_logging_config_does_not_write_atom()
+    -> Result<()> {
         let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
         let mut handler = UpdateDeviceIdleTempAllowlistRecordHandler { writer: atom_writer };
         let task = create_task_without_logging_config();

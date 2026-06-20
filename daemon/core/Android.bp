@@ -15,6 +15,7 @@ rust_defaults {
         "uprobestats-bridge-service-aidl-rust",
         "liblibc",
         "librand",
+        "libstrum",
     ],
     proc_macros: ["libpaste"],
 }
@@ -23,6 +24,16 @@ rust_library {
     name: "libuprobestats_core",
     crate_name: "uprobestats_core",
     defaults: ["uprobestats_core_defaults"],
+    rustlibs: [
+        "liblibc",
+    ],
+}
+
+rust_library {
+    name: "libuprobestats_core_test",
+    crate_name: "uprobestats_core",
+    defaults: ["uprobestats_core_defaults"],
+    cfgs: ["uprobestats_test"],
     rustlibs: [
         "liblibc",
     ],
