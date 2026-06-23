@@ -16,6 +16,17 @@ pub enum DynamicInstrumentationPayloadId {
     BindAllowBackgroundActivityStarts = 3,
     /// Runtime permission grant event.
     RuntimePermissionGrant = 4,
+    /// Generic instrumentation object v1 event.
+    GenericMethodCallV1 = 5,
+}
+
+/// Represents an argument for a generic instrumentation object.
+#[derive(Debug)]
+pub struct GenericMethodArgumentV1 {
+    /// The 0-based position of the argument in the method signature.
+    pub position: i32,
+    /// The value of the argument.
+    pub value: Value,
 }
 
 /// The strongly-typed schema for each dynamic instrumentation payload.
@@ -54,6 +65,15 @@ pub enum DynamicInstrumentationPayload {
     RuntimePermissionGrant {
         /// The name of the permission granted.
         permission_name: String,
+    },
+    /// Generic instrumentation object v1 event.
+    GenericMethodCallV1 {
+        /// The name of the class being called.
+        class_name: String,
+        /// The name of the method being called.
+        method_name: String,
+        /// The arguments passed to the method.
+        arguments: Vec<GenericMethodArgumentV1>,
     },
 }
 
@@ -124,6 +144,22 @@ impl DynamicInstrumentationPayload {
                     value: Value::StringValue(permission_name),
                 }],
             ),
+            Self::GenericMethodCallV1 { class_name, method_name, arguments } => {
+                let mut entries = vec![
+                    Entry { key: "CLASS_NAME".to_string(), value: Value::StringValue(class_name) },
+                    Entry {
+                        key: "METHOD_NAME".to_string(),
+                        value: Value::StringValue(method_name),
+                    },
+                ];
+                for arg in arguments {
+                    let pos = arg.position;
+                    entries
+                        .push(Entry { key: "POSITION".to_string(), value: Value::IntValue(pos) });
+                    entries.push(Entry { key: "VALUE".to_string(), value: arg.value });
+                }
+                (DynamicInstrumentationPayloadId::GenericMethodCallV1 as i32, entries)
+            }
         }
     }
 }

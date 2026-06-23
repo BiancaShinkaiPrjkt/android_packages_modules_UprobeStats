@@ -1,6 +1,9 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value},
-    bpf_handler::{Handler, dynamic_instrumentation_payload::DynamicInstrumentationPayload},
+    bpf_handler::{
+        Handler,
+        dynamic_instrumentation_payload::{DynamicInstrumentationPayload, GenericMethodArgumentV1},
+    },
     bpf_types::BpfMap,
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
@@ -11,6 +14,7 @@ use log::{debug, trace};
 use std::{collections::HashMap, num::TryFromIntError, time::Duration};
 use uprobestats_bpf_structs::AccessibilityEvent;
 use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats;
+use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Value::Value::IntValue;
 
 /// a11y handler
 #[derive(Default)]
@@ -23,6 +27,10 @@ pub struct AccessibilityHandler<A, B> {
 const A11Y_EVENT_WINDOW: Duration = Duration::from_secs(10);
 const ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT: u32 = 1217;
 const ATOM_ID_TAKE_SCREENSHOT_BY_ACCESSIBILITY_SERVICE: u32 = 1360;
+const CLASS_SYSTEM_ACTION_PERFORMER: &str =
+    "com.android.server.accessibility.SystemActionPerformer";
+const METHOD_PERFORM_SYSTEM_ACTION: &str = "performSystemAction";
+const PERFORM_SYSTEM_ACTION_ARG_POSITION: i32 = 0;
 
 #[derive(Copy, Clone)]
 // Binder transaction codes correspond to method positions
@@ -93,8 +101,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>, B: UprobeStatsBridgeService> Handle
         } else if data.variant == 2 {
             handle_a11y_event(&mut self.bridge_service, data, timestamp_ns)
         } else if data.variant == 3 {
-            // TODO(b/517648689).
-            Ok(None)
+            handle_global_action_event(&mut self.bridge_service, data, timestamp_ns)
         } else {
             bail!("Invalid variant: {variant}")
         };
@@ -219,6 +226,41 @@ fn handle_a11y_event<B: UprobeStatsBridgeService>(
     let service = service.get()?;
     service.enqueueEvent(&event.clone().into(), false)?;
     Ok(Some(Event::new(uid, timestamp_ns, EventType::A11y(code))))
+}
+
+fn handle_global_action_event<B: UprobeStatsBridgeService>(
+    service: &mut B,
+    data: &AccessibilityEvent,
+    timestamp_ns: u64,
+) -> Result<Option<Event>> {
+    // GlobalAction event (performSystemAction)
+    let uid = data.uid;
+    let code = data.code;
+    trace!("uid={uid}, code={code}");
+
+    let payload = DynamicInstrumentationPayload::GenericMethodCallV1 {
+        class_name: CLASS_SYSTEM_ACTION_PERFORMER.to_string(),
+        method_name: METHOD_PERFORM_SYSTEM_ACTION.to_string(),
+        arguments: vec![GenericMethodArgumentV1 {
+            position: PERFORM_SYSTEM_ACTION_ARG_POSITION,
+            value: IntValue(code),
+        }],
+    };
+    let (payload_id, payload_entries) = payload.into_wire_format();
+
+    let wire_event = uprobestats::Event::Event {
+        uid,
+        timestampMs: Duration::from_nanos(timestamp_ns)
+            .as_millis()
+            .try_into()
+            .expect("timestamp in ms fits in i64"),
+        payloadId: payload_id,
+        payload: payload_entries,
+    };
+
+    let service = service.get()?;
+    service.enqueueEvent(&wire_event, false)?;
+    Ok(None)
 }
 
 // Associate the a11y events with the permission grants. The events are expected to be sorted in
@@ -493,6 +535,49 @@ mod test {
                     e.key == "PERMISSION_NAME"
                         && matches!(&e.value, uprobestats::Value::Value::StringValue(s) if s == &permission_name)
                 })
+            })
+            .returning(|_, _| Ok(()))
+            .once();
+    }
+
+    fn expect_enqueue_global_action_event(
+        mock_bridge: &mut MockIUprobeStatsBridgeService,
+        uid: i32,
+        timestamp: Duration,
+        code: i32,
+    ) {
+        mock_bridge
+            .expect_enqueueEvent()
+            .withf(move |event, flush| {
+                if *flush {
+                    return false;
+                }
+                if event.uid != uid {
+                    return false;
+                }
+                if event.timestampMs != timestamp.as_millis().try_into().unwrap() {
+                    return false;
+                }
+                if event.payloadId != DynamicInstrumentationPayloadId::GenericMethodCallV1 as i32 {
+                    return false;
+                }
+                let has_class = event.payload.iter().any(|e| {
+                    e.key == "CLASS_NAME"
+                        && matches!(&e.value, uprobestats::Value::Value::StringValue(s) if s == CLASS_SYSTEM_ACTION_PERFORMER)
+                });
+                let has_method = event.payload.iter().any(|e| {
+                    e.key == "METHOD_NAME"
+                        && matches!(&e.value, uprobestats::Value::Value::StringValue(s) if s == METHOD_PERFORM_SYSTEM_ACTION)
+                });
+                let has_arg_position = event.payload.iter().any(|e| {
+                    e.key == "POSITION"
+                        && matches!(&e.value, IntValue(v) if *v == PERFORM_SYSTEM_ACTION_ARG_POSITION)
+                });
+                let has_arg_value = event.payload.iter().any(|e| {
+                    e.key == "VALUE"
+                        && matches!(&e.value, IntValue(v) if *v == code)
+                });
+                has_class && has_method && has_arg_position && has_arg_value
             })
             .returning(|_, _| Ok(()))
             .once();
@@ -1142,9 +1227,10 @@ mod test {
     }
     #[test]
     fn perform_global_action_reported_for_variant_3() -> Result<()> {
-        let mock_bridge = MockIUprobeStatsBridgeService::new();
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
         let a11y_timestamp = Duration::from_millis(50);
         let a11y_code = ScreenshotSourceAction::GlobalActionTakeScreenshot as i32;
+        expect_enqueue_global_action_event(&mut mock_bridge, TEST_UID, a11y_timestamp, a11y_code);
 
         let (mut handler, task) = setup_handler_and_task(mock_bridge);
         let mut data = create_a11y_event(TEST_UID, a11y_code, a11y_timestamp);
@@ -1164,6 +1250,90 @@ mod test {
                 Field::new(Value::Int64(a11y_timestamp.as_nanos().try_into()?)),
             ],
         };
+        assert_eq!(atom, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn perform_global_action_non_screenshot_enqueued_but_no_atom() -> Result<()> {
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
+        let a11y_timestamp = Duration::from_millis(50);
+        let a11y_code = 1; // GlobalActionBack, not screenshot
+        expect_enqueue_global_action_event(&mut mock_bridge, TEST_UID, a11y_timestamp, a11y_code);
+
+        let (mut handler, task) = setup_handler_and_task(mock_bridge);
+        let mut data = create_a11y_event(TEST_UID, a11y_code, a11y_timestamp);
+        data.variant = 3;
+
+        handler.on_item(&task, &data)?;
+        handler.on_finished()?;
+
+        // No atom should be written because it's not a screenshot action
+        assert_eq!(handler.writer.written.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn permission_grant_after_global_action_is_not_associated() -> Result<()> {
+        let global_action_timestamp = Duration::from_millis(1);
+        let permission_timestamp = Duration::from_millis(2);
+        let global_action_code = 1; // GlobalActionBack
+
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
+        mock_bridge
+            .expect_packageHasEnabledAccessibilityService()
+            .with(eq(TEST_PACKAGE_NAME))
+            .returning(|_| Ok(true));
+        mock_bridge
+            .expect_getUidForPackage()
+            .with(eq(TEST_PACKAGE_NAME))
+            .returning(move |_| Ok(TEST_UID));
+
+        expect_enqueue_global_action_event(
+            &mut mock_bridge,
+            TEST_UID,
+            global_action_timestamp,
+            global_action_code,
+        );
+        expect_enqueue_permission_grant_event(
+            &mut mock_bridge,
+            TEST_UID,
+            permission_timestamp,
+            TEST_PERMISSION_NAME,
+        );
+
+        let (mut handler, task) = setup_handler_and_task(mock_bridge);
+
+        // 1. Global Action
+        let mut global_action_data =
+            create_a11y_event(TEST_UID, global_action_code, global_action_timestamp);
+        global_action_data.variant = 3;
+        handler.on_item(&task, &global_action_data)?;
+
+        // 2. Permission Grant
+        handler.on_item(
+            &task,
+            &create_permission_event(TEST_PACKAGE_NAME, TEST_PERMISSION_NAME, permission_timestamp),
+        )?;
+
+        handler.on_finished()?;
+
+        // Verify only one atom written (the correlation atom for the permission grant)
+        assert_eq!(handler.writer.written.len(), 1);
+        let atom = handler.writer.written[0].clone();
+
+        // The correlation atom should have EMPTY preceding calls
+        let expected = UnstructuredAtom {
+            atom_id: ATOM_ID_ACCESSIBILITY_RUNTIME_PERMISSION_GRANT,
+            fields: vec![
+                Field::new_with_annotation(Value::Int32(TEST_UID), FieldAnnotation::IsUid(true)),
+                Field::new(Value::String(TEST_PERMISSION_NAME.to_string())),
+                Field::new(Value::Int64(permission_timestamp.as_millis().try_into()?)),
+                Field::new(Value::Int32Vec(vec![])), // Empty
+                Field::new(Value::Int64Vec(vec![])), // Empty
+            ],
+        };
+
         assert_eq!(atom, expected);
         Ok(())
     }
