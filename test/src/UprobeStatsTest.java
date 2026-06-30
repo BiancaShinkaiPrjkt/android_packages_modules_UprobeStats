@@ -21,6 +21,9 @@ import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SCALED
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SNAPSHOT;
 import static android.uprobestats.mainline.flags.Flags.FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES;
 import static com.android.uprobestats.flags.Flags.FLAG_SCREENSHOT_ABUSE_TRACKING;
+import static com.android.uprobestats.flags.Flags.FLAG_GENERIC_INSTRUMENTATION;
+import static com.android.uprobestats.flags.Flags.FLAG_KEEPALIVE_WAKELOCK_ABUSE;
+
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
@@ -546,6 +549,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
     public void apkProcess_genericInstrumentation_jitCrossTalk() throws Exception {
         assumeTrue(CpuFeatures.isArm64(getDevice()));
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
@@ -822,6 +826,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(FLAG_KEEPALIVE_WAKELOCK_ABUSE)
     public void keepaliveWakelockAbuse_highFrequency() throws Exception {
         runWakelockAbuseTest(
                 "HIGH_FREQUENCY",
@@ -832,6 +837,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(FLAG_KEEPALIVE_WAKELOCK_ABUSE)
     public void keepaliveWakelockAbuse_longHeld() throws Exception {
         assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
@@ -867,6 +873,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(FLAG_KEEPALIVE_WAKELOCK_ABUSE)
     public void keepaliveWakelockAbuse_multipleSimultaneous() throws Exception {
         runWakelockAbuseTest(
                 "MULTIPLE_SIMULTANEOUS",
@@ -877,6 +884,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(FLAG_KEEPALIVE_WAKELOCK_ABUSE)
     public void keepaliveWakelockAbuse_cycling() throws Exception {
         runWakelockAbuseTest(
                 "CYCLING",
