@@ -515,6 +515,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
 
     @Test
     public void apkProcess_frameworkMethod() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
         assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
         genericInstrumentationTest(
                 RESOLVE_PROCESS_FRAMEWORK_CONFIG,
