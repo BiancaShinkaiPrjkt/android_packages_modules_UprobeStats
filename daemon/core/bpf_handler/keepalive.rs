@@ -22,6 +22,9 @@ const VARIANT_RELEASE: u32 = 2;
 const FIRST_APPLICATION_UID: i32 = 10000;
 const PER_USER_RANGE: i32 = 100000;
 
+const PARTIAL_WAKE_LOCK: i32 = 1;
+const WAKE_LOCK_LEVEL_MASK: i32 = 0xffff;
+
 // Suspicious pattern thresholds
 
 // High-Frequency Acquisition: Triggers if a package acquires a lock `HIGH_FREQ_THRESHOLD`
@@ -245,6 +248,12 @@ unsafe impl<A: AtomWriter<CodegenAtom>> Handler for KeepAliveHandler<A> {
             if (data.uid % PER_USER_RANGE) < FIRST_APPLICATION_UID {
                 return Ok(());
             }
+
+            // Filter out non-partial wakelocks.
+            if (data.flags & WAKE_LOCK_LEVEL_MASK) != PARTIAL_WAKE_LOCK {
+                return Ok(());
+            }
+
             self.current_batch_acquires.insert(data.lock_address);
         } else if data.variant == VARIANT_RELEASE {
             // For Release events, check if we are tracking this lock.
@@ -1043,6 +1052,49 @@ mod tests {
         // empty tag and package_name for release
         let release_data = create_keep_alive_event(VARIANT_RELEASE, 0, 1, 2000, 1234, "", "");
         assert!(handler.on_item(&task, &release_data).is_ok());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_non_partial_wakelock_ignored() -> Result<()> {
+        let writer = TestAtomWriter::<CodegenAtom>::default();
+        let mut handler = KeepAliveHandler { writer, ..Default::default() };
+        let task = create_dummy_task();
+
+        let package_name = "com.test.app";
+        let tag = "WakelockTag";
+        let uid = FIRST_APPLICATION_UID + 1;
+        let flags = 6; // SCREEN_DIM_WAKE_LOCK (Non-partial)
+        let lock_addr = 3000;
+
+        let acquire_event = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            uid,
+            flags,
+            1000,
+            lock_addr,
+            tag,
+            package_name,
+        );
+        handler.on_item(&task, &acquire_event)?;
+
+        // Advance time past the threshold
+        let other_event = create_keep_alive_event(
+            VARIANT_ACQUIRE,
+            uid,
+            flags,
+            1000 + LONG_HELD_THRESHOLD_NS + 1,
+            lock_addr + 1,
+            tag,
+            package_name,
+        );
+        handler.on_item(&task, &other_event)?;
+
+        handler.on_finished()?;
+
+        // Should NOT trigger any alerts because it is not a PARTIAL_WAKE_LOCK
+        assert_eq!(handler.writer.written.len(), 0);
 
         Ok(())
     }
