@@ -24,7 +24,7 @@ tasks {
   }
   bpf_maps: "map_ArtTest_output_buf_jit"
   target_process_name: "system_server"
-  duration_seconds: 5
+  duration_seconds: 20
   statsd_logging_config {
     atom_id: 915
   }
