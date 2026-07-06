@@ -63,6 +63,7 @@ public class UprobeStatsTestRule implements TestRule {
     private static final String CONFIG_DIR = "/data/misc/uprobestats-configs/";
     private static final String CONFIG_NAME = "config";
     private static final int APP_BREADCRUMB_REPORTED_MATCH_START_ID = 1;
+    // Arbitrary unique identifiers for statsd configuration to avoid collisions.
     private static final int METRIC_ID = 8;
     private static final int ALERT_ID = 29754810;
     private static final int SUBSCRIPTION_ID = 29796753;
@@ -175,6 +176,164 @@ public class UprobeStatsTestRule implements TestRule {
 
         // 3. Start UprobeStats by triggering the alert
         AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice());
+        waitForUprobeStats(5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Starts UprobeStats with two concurrent tasks derived from the same configuration file
+     * but assigned different Task IDs.
+     *
+     * <p>This is typically used to test scenarios where tasks might conflict over shared resources
+     * (like BPF maps) defined in that single configuration.
+     */
+    public void configureStatsDAndStartConcurrentTasksFromSameConfig(
+            Class clazz, String textprotoFilename, long taskId1, long taskId2, int... atomIds)
+            throws Exception {
+        configureStatsDAndStartMultipleConcurrentTasks(
+                clazz,
+                List.of(textprotoFilename, textprotoFilename),
+                List.of(taskId1, taskId2),
+                atomIds);
+    }
+
+    /**
+     * Starts UprobeStats with two concurrent tasks derived from different configuration files
+     * and assigned different Task IDs.
+     *
+     * <p>This is typically used to test baseline concurrency where tasks use independent resources.
+     */
+    public void configureStatsDAndStartConcurrentTasksFromDifferentConfigs(
+            Class clazz,
+            String textprotoFilename1,
+            String textprotoFilename2,
+            long taskId1,
+            long taskId2,
+            int... atomIds)
+            throws Exception {
+        configureStatsDAndStartMultipleConcurrentTasks(
+                clazz,
+                List.of(textprotoFilename1, textprotoFilename2),
+                List.of(taskId1, taskId2),
+                atomIds);
+    }
+
+    /**
+     * Starts UprobeStats with multiple concurrent tasks derived from a list of configuration files
+     * and assigned a corresponding list of Task IDs.
+     */
+    public void configureStatsDAndStartMultipleConcurrentTasks(
+            Class clazz, List<String> textprotoFilenames, List<Long> taskIds, int... atomIds)
+            throws Exception {
+        int numConfigs = textprotoFilenames.size();
+        if (numConfigs != taskIds.size()) {
+            throw new IllegalArgumentException("Number of configs and task IDs must match");
+        }
+
+        List<UprobestatsConfig> configs = new ArrayList<>();
+        for (int i = 0; i < numConfigs; i++) {
+            String textProto =
+                    new Scanner(clazz.getResourceAsStream("/" + textprotoFilenames.get(i)), "UTF-8")
+                            .useDelimiter("\\A")
+                            .next();
+            UprobestatsConfig.Builder configBuilder = UprobestatsConfig.newBuilder();
+            TextFormat.getParser().merge(textProto, configBuilder);
+            configBuilder.getTasksBuilder(0).setTaskId(taskIds.get(i));
+            configBuilder.getTasksBuilder(0).setDurationSeconds(30);
+            configs.add(configBuilder.build());
+        }
+
+        // Configure StatsD
+        StatsdConfig.Builder config =
+                ConfigUtils.createConfigBuilder("com.android.uprobestats.test");
+        for (int atomId : SELF_METRICS_ATOM_IDS) {
+            ConfigUtils.addEventMetric(config, atomId);
+        }
+        for (int atomId : atomIds) {
+            ConfigUtils.addEventMetric(config, atomId);
+        }
+
+        // Base IDs for statsd configuration. These are arbitrary unique identifiers
+        // incremented per config to avoid collisions in concurrent tests.
+        int baseMatcherId = 1;
+        int baseMetricId = 8;
+        int baseAlertId = 29754810;
+        int baseSubscriptionId = 29796753;
+        int baseLabel = 1;
+
+        for (int i = 0; i < numConfigs; i++) {
+            int matcherId = baseMatcherId + i;
+            int metricId = baseMetricId + i;
+            int alertId = baseAlertId + i;
+            int subscriptionId = baseSubscriptionId + i;
+            int label = baseLabel + i;
+
+            // Matcher
+            config.addAtomMatcher(
+                    StatsdConfigProto.AtomMatcher.newBuilder()
+                            .setId(matcherId)
+                            .setSimpleAtomMatcher(
+                                    StatsdConfigProto.SimpleAtomMatcher.newBuilder()
+                                            .setAtomId(Atom.APP_BREADCRUMB_REPORTED_FIELD_NUMBER)
+                                            .addFieldValueMatcher(
+                                                    ConfigUtils.createFvm(
+                                                                    AppBreadcrumbReported
+                                                                            .STATE_FIELD_NUMBER)
+                                                            .setEqInt(
+                                                                    AppBreadcrumbReported.State
+                                                                            .START
+                                                                            .getNumber()))
+                                            .addFieldValueMatcher(
+                                                    ConfigUtils.createFvm(
+                                                                    AppBreadcrumbReported
+                                                                            .LABEL_FIELD_NUMBER)
+                                                            .setEqInt(label))));
+
+            // Metric
+            config.addValueMetric(
+                    ValueMetric.newBuilder()
+                            .setId(metricId)
+                            .setWhat(matcherId)
+                            .setBucket(StatsdConfigProto.TimeUnit.ONE_MINUTE)
+                            .setValueField(
+                                    FieldMatcher.newBuilder()
+                                            .setField(Atom.APP_BREADCRUMB_REPORTED_FIELD_NUMBER)
+                                            .addChild(
+                                                    FieldMatcher.newBuilder()
+                                                            .setField(
+                                                                    AppBreadcrumbReported
+                                                                            .LABEL_FIELD_NUMBER))));
+
+            // Alert
+            config.addAlert(
+                    Alert.newBuilder()
+                            .setId(alertId)
+                            .setMetricId(metricId)
+                            .setNumBuckets(4)
+                            .setRefractoryPeriodSecs(0)
+                            .setTriggerIfSumGt(0));
+
+            // Subscription
+            config.addSubscription(
+                    Subscription.newBuilder()
+                            .setId(subscriptionId)
+                            .setRuleType(Subscription.RuleType.ALERT)
+                            .setRuleId(alertId)
+                            .setUprobestatsDetails(
+                                    UprobestatsDetails.newBuilder()
+                                            .setConfig(configs.get(i).toByteString())));
+
+            config.addNoReportMetric(metricId);
+        }
+
+        ConfigUtils.uploadConfig(getDevice(), config);
+
+        // Start UprobeStats by triggering all alerts
+        for (int i = 0; i < numConfigs; i++) {
+            int label = baseLabel + i;
+            AtomTestUtils.sendAppBreadcrumbReportedAtom(
+                    getDevice(), AppBreadcrumbReported.State.START.getNumber(), label);
+        }
+
         waitForUprobeStats(5, TimeUnit.SECONDS);
     }
 
