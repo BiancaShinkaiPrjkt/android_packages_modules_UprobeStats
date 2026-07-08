@@ -33,6 +33,7 @@ use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::{env, panic};
+use uprobestats_flags_rust as flags;
 
 enum KernelLevel {
     ERR = 3,
@@ -167,6 +168,10 @@ fn get_file_vec() -> Vec<BpfFileDesc> {
 
     if system_properties::read_bool("ro.debuggable", false).unwrap_or(false) {
         files.push(BpfFileDesc { filename: "ArtTest.bpf", maps: &[], progs: &[] });
+    }
+
+    if flags::generic_instrumentation() {
+        files.push(BpfFileDesc { filename: "GenericInstrumentationV2.bpf", maps: &[], progs: &[] });
     }
 
     files

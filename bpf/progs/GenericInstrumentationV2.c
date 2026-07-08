@@ -36,6 +36,48 @@ struct {
   __uint(max_entries, 4096 * 16);
 } call_detail_buf SEC(".maps");
 
+#define BPF_READ_CTX_FIELD(ctx, field) ({ \
+    uint64_t val; \
+    asm volatile("%0 = *(u64 *)(%1 + %2)" \
+                 : "=r"(val) \
+                 : "r"(ctx), \
+                   "i"(__builtin_offsetof( \
+                       typeof(*__PT_REGS_CAST(ctx)), field))); \
+    val; \
+})
+
+#if defined(__TARGET_ARCH_arm64)
+#define READ_CTX_REG(ctx, idx) ({ \
+    uint64_t val = 0; \
+    switch(idx) { \
+        case 0: val = BPF_READ_CTX_FIELD(ctx, regs[0]); break; \
+        case 1: val = BPF_READ_CTX_FIELD(ctx, regs[1]); break; \
+        case 2: val = BPF_READ_CTX_FIELD(ctx, regs[2]); break; \
+        case 3: val = BPF_READ_CTX_FIELD(ctx, regs[3]); break; \
+        case 4: val = BPF_READ_CTX_FIELD(ctx, regs[4]); break; \
+        case 5: val = BPF_READ_CTX_FIELD(ctx, regs[5]); break; \
+        case 6: val = BPF_READ_CTX_FIELD(ctx, regs[6]); break; \
+        case 7: val = BPF_READ_CTX_FIELD(ctx, regs[7]); break; \
+    } \
+    val; \
+})
+#elif defined(__TARGET_ARCH_x86)
+#define READ_CTX_REG(ctx, idx) ({ \
+    uint64_t val = 0; \
+    switch(idx) { \
+        case 0: val = BPF_READ_CTX_FIELD(ctx, rdi); break; \
+        case 1: val = BPF_READ_CTX_FIELD(ctx, rsi); break; \
+        case 2: val = BPF_READ_CTX_FIELD(ctx, rdx); break; \
+        case 3: val = BPF_READ_CTX_FIELD(ctx, rcx); break; \
+        case 4: val = BPF_READ_CTX_FIELD(ctx, r8); break; \
+        case 5: val = BPF_READ_CTX_FIELD(ctx, r9); break; \
+    } \
+    val; \
+})
+#else
+#define READ_CTX_REG(ctx, idx) 0
+#endif
+
 SEC("uprobe/call_detail")
 int uprobe_call_detail(struct pt_regs* ctx) {
   if (should_filter_probe(ctx)) return 0;
@@ -89,11 +131,18 @@ int uprobe_call_detail(struct pt_regs* ctx) {
     uint64_t val = 0;
     int err = 0;
     if (!inst.on_stack) {
-      u64Result res = getArg64(ctx, inst.source_offset);
-      err = res.error;
-      if (err == 0) {
-        val = res.val;
+      val = READ_CTX_REG(ctx, inst.source_offset);
+#if defined(__TARGET_ARCH_arm64)
+      if (inst.source_offset > 7) {
+        err = -EOPNOTSUPP;
       }
+#elif defined(__TARGET_ARCH_x86)
+      if (inst.source_offset > 5) {
+        err = -EOPNOTSUPP;
+      }
+#else
+      err = -EOPNOTSUPP;
+#endif
     } else {
       int offset = inst.source_offset + getArtStackBias();
       void* addr = (char*)PT_REGS_SP(ctx) + offset;
