@@ -19,11 +19,21 @@
 #include <sys/cdefs.h>
 #include <sys/types.h>
 
+/*
+ * eBPF Struct Layout & Explicit Padding:
+ * Shared structs between kernel eBPF C and userspace Rust/C++ must avoid implicit compiler
+ * padding by explicitly declaring padding fields. Implicit compiler padding bytes remain
+ * uninitialized stack memory, causing BPF verifier rejections when copied to ring buffers
+ * or hash mismatches when used as map keys in BPF_MAP_TYPE_HASH.
+ */
+
 #define MAX_STRING_LENGTH 128
 
 #define UPROBE_COOKIE_JIT_FLAG (1ULL << 63)
 #define UPROBE_COOKIE_ID_MASK 0x00FFFFFFFFFFFFFFULL
 
+#define MAX_PRIMITIVE_SLOTS 6
+#define MAX_BYTES_SLOTS 4
 
 __BEGIN_DECLS
 
@@ -203,6 +213,50 @@ struct NfcTransceiveData {
   int calling_uid;
   uint32_t payload_len;
   uint8_t payload[K_MAX_NFC_TRANSCEIVE_PAYLOAD_LEN];
+};
+
+struct CapturedBytes {
+  uint32_t variant;                       // 1 = Java String, 2 = Java Array
+  uint32_t encoding;                      // (String only) 0 = Latin-1, 1 = UTF-16
+  uint32_t length_bytes;                  // Actual bytes captured in data[]
+  uint32_t element_count;                 // String: char count. Array: element count.
+  char data[MAX_STRING_LENGTH];           // Raw payload (typically 128 bytes)
+};
+
+struct GenericCallResult {
+  unsigned long pc;
+  int32_t error_code;                     // 0 on success, < 0 on failure
+  uint32_t error_context;                 // e.g., (slot_index << 16) | depth_index
+  int32_t calling_uid;                    // Resolved calling UID (defaults to INVALID_UID)
+  uint32_t _padding;                      // Explicit padding to align primitive_slots
+  uint64_t primitive_slots[MAX_PRIMITIVE_SLOTS]; // Fixed slots for booleans and integers
+  struct CapturedBytes bytes_slots[MAX_BYTES_SLOTS]; // Generalized slots for Strings or Arrays
+};
+
+// Value types must be kept in sync with config.proto (we can't use proto
+// codegen dependencies in BPF).
+#define VALUE_TYPE_UNKNOWN 0
+#define VALUE_TYPE_BOOL 1
+#define VALUE_TYPE_INT32 2
+#define VALUE_TYPE_INT64 3
+#define VALUE_TYPE_STRING 4
+#define VALUE_TYPE_BYTE 5
+#define VALUE_TYPE_SHORT 6
+#define VALUE_TYPE_CHAR 7
+#define VALUE_TYPE_ARRAY 8
+
+struct ArgumentRecordingInstruction {
+  // 1. 16-bit fields grouped together for clean alignment
+  uint16_t source_offset;     // Initial register index or Stack Pointer (SP) offset
+  uint16_t field_offsets[3];  // Array of nested Java object field offsets
+
+  // 2. 8-bit fields
+  bool on_stack;              // false = Register (0-7 index), true = Stack (SP-offset)
+  uint8_t value_type;         // VALUE_TYPE_BOOL, INT32, INT64, STRING, ARRAY
+  uint8_t slot_index;         // Target slot index
+  uint8_t element_size;       // Stride/element size for arrays
+  uint8_t path_length;        // Bounded nested dereference depth (0 to 3)
+  uint8_t _padding;           // Explicit padding to ensure 14-byte aligned size
 };
 
 __END_DECLS
