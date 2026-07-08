@@ -76,6 +76,7 @@ apex {
             "BitmapAllocation.bpf",
             "DisruptiveApp.bpf",
             "GenericInstrumentation.bpf",
+            "GenericInstrumentationV2.bpf",
             "KeepAlive.bpf",
             "NfcTransceive.bpf",
             "ProcessManagement.bpf",
