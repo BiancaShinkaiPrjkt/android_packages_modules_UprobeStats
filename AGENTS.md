@@ -49,6 +49,12 @@ adb install out/soong/.intermediates/packages/modules/UprobeStats/apex/com.andro
 
 ## Constraints & Guidelines
 
+-   **eBPF Struct Layout & Explicit Padding**: All shared eBPF structs in
+    `uprobestats_bpf_structs.h` must avoid implicit compiler padding by
+    explicitly declaring padding fields. Implicit compiler padding bytes remain
+    uninitialized kernel stack memory or cause hash map key mismatches. See
+    `uprobestats_bpf_structs.h` for details.
+
 -   **JIT Multiplexing & Uprobe Cookie Filtering**: Every uprobe entry-point
     (BPF program using `SEC("uprobe/...")`) must invoke
     `should_filter_probe(ctx)` on its very first line to prevent cross-talk from

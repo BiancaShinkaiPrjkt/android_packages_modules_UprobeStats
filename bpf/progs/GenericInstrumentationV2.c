@@ -1,0 +1,132 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include <uprobestats_java_helpers.h>
+
+#ifndef barrier
+#define barrier() __asm__ volatile("" : : : "memory")
+#endif
+
+struct ArgumentConfigsValue {
+  struct ArgumentRecordingInstruction instructions[6];
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __type(key, uint64_t);
+  __type(value, struct ArgumentConfigsValue);
+  __uint(max_entries, 1024);
+} argument_configs SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_RINGBUF);
+  __uint(max_entries, 4096 * 16);
+} call_detail_buf SEC(".maps");
+
+SEC("uprobe/call_detail")
+int uprobe_call_detail(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
+
+  uint64_t method_id = get_method_identifier(bpf_get_attach_cookie(ctx));
+  if (method_id == 0) return 0;
+
+  struct ArgumentConfigsValue* configs =
+      bpf_map_lookup_elem(&argument_configs, &method_id);
+  if (!configs) {
+    return 0;
+  }
+
+  struct GenericCallResult* output = bpf_ringbuf_reserve(
+      &call_detail_buf, sizeof(struct GenericCallResult), 0);
+  if (output == NULL) return 1;
+
+  output->pc = PT_REGS_IP(ctx);
+  output->error_code = 0;
+  output->error_context = 0;
+  output->calling_uid = -1;
+  output->_padding = 0;
+
+  #pragma unroll
+  for (int i = 0; i < MAX_PRIMITIVE_SLOTS; ++i) {
+    output->primitive_slots[i] = 0;
+  }
+
+  #pragma unroll
+  for (int i = 0; i < MAX_BYTES_SLOTS; ++i) {
+    output->bytes_slots[i].variant = 0;
+    output->bytes_slots[i].encoding = 0;
+    output->bytes_slots[i].length_bytes = 0;
+    output->bytes_slots[i].element_count = 0;
+    output->bytes_slots[i].data[0] = '\0';
+  }
+
+  #pragma unroll
+  for (int i = 0; i < MAX_PRIMITIVE_SLOTS; ++i) {
+    struct ArgumentRecordingInstruction inst = configs->instructions[i];
+    if (inst.value_type == VALUE_TYPE_UNKNOWN) {
+      continue;
+    }
+
+    if (inst.value_type == VALUE_TYPE_STRING ||
+        inst.value_type == VALUE_TYPE_ARRAY) {
+      // Reference types skipped in Step 1 (Primitives Only)
+      continue;
+    }
+
+    uint64_t val = 0;
+    int err = 0;
+    if (!inst.on_stack) {
+      u64Result res = getArg64(ctx, inst.source_offset);
+      err = res.error;
+      if (err == 0) {
+        val = res.val;
+      }
+    } else {
+      int offset = inst.source_offset + getArtStackBias();
+      void* addr = (char*)PT_REGS_SP(ctx) + offset;
+      if (inst.value_type == VALUE_TYPE_INT64) {
+        err = bpf_probe_read_user(&val, sizeof(uint64_t), addr);
+      } else {
+        uint32_t val32 = 0;
+        err = bpf_probe_read_user(&val32, sizeof(uint32_t), addr);
+        if (err == 0) {
+          val = val32;
+        }
+      }
+    }
+
+    if (err < 0) {
+      output->error_code = err;
+      output->error_context = (inst.slot_index << 16) | i;
+      break;
+    }
+
+    if (inst.slot_index < MAX_PRIMITIVE_SLOTS) {
+      output->primitive_slots[inst.slot_index] = val;
+    } else {
+      output->error_code = -EINVAL;
+      output->error_context = (inst.slot_index << 16) | i;
+      break;
+    }
+
+    barrier();
+  }
+
+  bpf_ringbuf_submit(output, 0);
+  return 0;
+}
+
+char _license[] SEC("license") = "GPL";

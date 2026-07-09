@@ -92,6 +92,8 @@ message UprobestatsConfig {
 
     optional int64 task_id = 7;
 
+    optional InstrumentationConfig instrumentation_config = 8;
+
     // Config for instrumenting binder transactions, specific to particular
     // bpf program and map output.
     message BinderTransactionFilter {
@@ -148,6 +150,72 @@ message UprobestatsConfig {
           KTIME_NS = 4;
         }
       }
+    }
+
+    // Configures uprobe instrumentation for argument extraction.
+    // Enables capturing method arguments and routing them to specified targets.
+    message InstrumentationConfig {
+      // Configuration for each argument to extract.
+      repeated ArgumentConfig argument_configs = 1;
+      // Delivery configuration for the extracted values.
+      optional DeliveryConfig delivery_config = 2;
+    }
+
+    // Configures extraction of a specific method argument.
+    message ArgumentConfig {
+      // The 0-based index of the parameter in the method signature.
+      optional int32 parameter_index = 1;
+      // The key name under which the extracted value is placed in the Bundle
+      // when delivering to the EventService.
+      optional string bundle_key = 2;
+      // The 1-based field index in the StatsD atom where this value is written.
+      optional int32 atom_field_index = 3;
+      // Configuration for dereferencing/inspecting Java object fields on the heap.
+      // If omitted, the argument is extracted directly as a primitive.
+      optional JavaObjectConfig java_object_config = 4;
+    }
+
+    // Configures field traversal paths inside Java objects on the JVM heap.
+    message JavaObjectConfig {
+      // List of field names defining a nested field traversal path (e.g., ["child", "val"]).
+      // Max path depth is 3. If empty, the object reference itself is extracted (e.g., for String/Array).
+      repeated string java_object_field_path = 1;
+      // The expected data type of the final extracted value.
+      optional ValueType value_type = 2;
+    }
+
+    // Supported JVM field and parameter types for argument extraction.
+    enum ValueType {
+      VALUE_TYPE_UNKNOWN = 0;
+      VALUE_TYPE_BOOL = 1;
+      VALUE_TYPE_INT32 = 2;
+      VALUE_TYPE_INT64 = 3;
+      VALUE_TYPE_STRING = 4;
+      VALUE_TYPE_BYTE = 5;
+      VALUE_TYPE_SHORT = 6;
+      VALUE_TYPE_CHAR = 7;
+      VALUE_TYPE_ARRAY = 8; // Currently only byte[] is supported
+    }
+
+    // Configures where and how to deliver the captured argument values.
+    message DeliveryConfig {
+      // Configures delivery to the low-latency DynamicInstrumentationEventService.
+      optional EventServiceConfig event_service_config = 1;
+      // Configures logging to StatsD as a custom atom.
+      optional StatsdConfig statsd_config = 2;
+    }
+
+    // Configuration options for EventService delivery.
+    message EventServiceConfig {
+      // If true, forces low-latency delivery by binding to the service immediately
+      // and flushing the queue when this event occurs.
+      optional bool flush = 1;
+    }
+
+    // Configuration options for StatsD logging.
+    message StatsdConfig {
+      // The custom atom ID to log the fields into.
+      optional int64 atom_id = 1;
     }
   }
 
