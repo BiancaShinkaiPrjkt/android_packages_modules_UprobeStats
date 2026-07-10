@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::Result;
 use log::trace;
-use rand::{thread_rng, Rng};
+use rand::{prelude::*, rng};
 use std::collections::HashMap;
 use std::vec::Vec;
 use uprobestats_bpf_structs::{
@@ -125,9 +125,9 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
 
     fn on_finished(&mut self) -> Result<()> {
         trace!("BitmapAllocationHandler finished");
-        let mut rng = thread_rng();
+        let mut rng = rng();
         {
-            let snapshot_id: i64 = rng.r#gen();
+            let snapshot_id: i64 = rng.random();
             for metadata in &self.bitmap_snapshot_at_max_size {
                 let atom = CodegenAtom::AndroidGraphicsBitmapAllocationSnapshot {
                     uid: metadata.uid,
@@ -142,7 +142,7 @@ unsafe impl<C: AtomWriter<CodegenAtom>> Handler for BitmapAllocationHandlerV1<C>
             }
         }
         {
-            let snapshot_id: i64 = rng.r#gen();
+            let snapshot_id: i64 = rng.random();
             for metadata in self.bitmaps.values() {
                 let atom = CodegenAtom::AndroidGraphicsBitmapAllocationSnapshot {
                     uid: metadata.uid,
