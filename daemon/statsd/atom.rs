@@ -47,6 +47,9 @@ fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::Bpf
         BpfProgram::GenericInstrumentationCallTimestamp => {
             ProgGenericInstrumentationUprobeCallTimestamp
         }
+        BpfProgram::GenericInstrumentationV2CallDetail => {
+            ProgGenericInstrumentationV2UprobeCallDetail
+        }
         BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
         BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
         BpfProgram::AccessibilityPerformGlobalAction => ProgAccessibilityUprobePerformGlobalAction,
@@ -84,6 +87,9 @@ fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
         }
         BpfMap::GenericInstrumentationCallTimestampBuf => {
             BpfMapPathGenericInstrumentationCallTimestampBuf
+        }
+        BpfMap::GenericInstrumentationV2CallDetailBuf => {
+            BpfMapPathGenericInstrumentationV2CallDetailBuf
         }
         BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
         // These two are used in tests, but not actively used in production (thus, mapping to Unspecified).
@@ -131,6 +137,9 @@ fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram 
         BpfProgram::GenericInstrumentationCallTimestamp => {
             ProgGenericInstrumentationUprobeCallTimestamp
         }
+        BpfProgram::GenericInstrumentationV2CallDetail => {
+            ProgGenericInstrumentationV2UprobeCallDetail
+        }
         BpfProgram::KeepAliveAcquireWakeLockInternal => ProgKeepaliveUprobeAcquireWakeLockInternal,
         BpfProgram::KeepAliveReleaseWakeLockInternal => ProgKeepaliveUprobeReleaseWakeLockInternal,
         BpfProgram::AccessibilityPerformGlobalAction => ProgAccessibilityUprobePerformGlobalAction,
@@ -168,6 +177,9 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
         }
         BpfMap::GenericInstrumentationCallTimestampBuf => {
             BpfMapPathGenericInstrumentationCallTimestampBuf
+        }
+        BpfMap::GenericInstrumentationV2CallDetailBuf => {
+            BpfMapPathGenericInstrumentationV2CallDetailBuf
         }
         BpfMap::KeepAliveOutputBuf => BpfMapPathKeepaliveOutputBuf,
         // These two are still used in tests, but not actively used in production (thus, mapping to Unspecified).

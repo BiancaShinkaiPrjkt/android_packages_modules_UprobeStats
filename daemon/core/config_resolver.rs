@@ -431,6 +431,9 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist
         | BpfProgram::GenericInstrumentationCallDetail
         | BpfProgram::GenericInstrumentationCallTimestamp => true,
+        BpfProgram::GenericInstrumentationV2CallDetail => {
+            uprobestats_flags_rust::generic_instrumentation()
+        }
         #[cfg(feature = "art-test")]
         BpfProgram::ArtTestStartActivityAsUser
         | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => true,
@@ -458,6 +461,9 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
         | BpfMap::GenericInstrumentationCallDetailBuf
         | BpfMap::GenericInstrumentationCallTimestampBuf => true,
+        BpfMap::GenericInstrumentationV2CallDetailBuf => {
+            uprobestats_flags_rust::generic_instrumentation()
+        }
         #[cfg(feature = "art-test")]
         BpfMap::ArtTestOutputBufAot | BpfMap::ArtTestOutputBufJit => true,
     }

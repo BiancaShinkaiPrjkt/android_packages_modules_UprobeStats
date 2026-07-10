@@ -34,6 +34,7 @@ bpf_sysfs_file!(prog_DisruptiveApp_uprobe_bind_service_locked);
 bpf_sysfs_file!(prog_DisruptiveApp_uprobe_set_component_enabled_setting);
 bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_detail);
 bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_timestamp);
+bpf_sysfs_file!(prog_GenericInstrumentationV2_uprobe_call_detail);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_acquire_wake_lock_internal);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_release_wake_lock_internal);
 bpf_sysfs_file!(prog_NfcTransceive_uprobe_binder_exec_transact_internal);
@@ -52,6 +53,8 @@ bpf_sysfs_file!(map_DisruptiveApp_BindServiceLocked_output_buf);
 bpf_sysfs_file!(map_DisruptiveApp_ComponentEnabledSetting_output_buf);
 bpf_sysfs_file!(map_GenericInstrumentation_call_detail_buf);
 bpf_sysfs_file!(map_GenericInstrumentation_call_timestamp_buf);
+bpf_sysfs_file!(map_GenericInstrumentationV2_argument_configs, internal);
+bpf_sysfs_file!(map_GenericInstrumentationV2_call_detail_buf);
 bpf_sysfs_file!(map_KeepAlive_output_buf);
 bpf_sysfs_file!(map_NfcTransceive_nfc_output_buf);
 bpf_sysfs_file!(map_ProcessManagement_set_uid_temp_allowlist_state_records);
@@ -104,6 +107,9 @@ pub enum BpfProgram {
     GenericInstrumentationCallDetail,
     /// Tracks call timestamps for generic instrumentation.
     GenericInstrumentationCallTimestamp,
+    /// GenericInstrumentationV2.c
+    /// Tracks detailed call information for generic instrumentation V2.
+    GenericInstrumentationV2CallDetail,
     /// KeepAlive.c
     /// Tracks when a wake lock is acquired.
     KeepAliveAcquireWakeLockInternal,
@@ -162,6 +168,9 @@ impl BpfProgram {
             }
             Self::GenericInstrumentationCallTimestamp => {
                 PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP_PATH
+            }
+            Self::GenericInstrumentationV2CallDetail => {
+                PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL_PATH
             }
             Self::KeepAliveAcquireWakeLockInternal => {
                 PROG_KEEP_ALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL_PATH
@@ -227,6 +236,9 @@ impl BpfProgram {
             PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP_FILENAME => {
                 Self::GenericInstrumentationCallTimestamp
             }
+            PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL_FILENAME => {
+                Self::GenericInstrumentationV2CallDetail
+            }
             PROG_KEEP_ALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL_FILENAME => {
                 Self::KeepAliveAcquireWakeLockInternal
             }
@@ -271,6 +283,9 @@ pub enum BpfMap {
     GenericInstrumentationCallDetailBuf,
     /// Ring buffer for generic instrumentation call timestamps.
     GenericInstrumentationCallTimestampBuf,
+
+    /// Ring buffer for generic instrumentation V2 call details.
+    GenericInstrumentationV2CallDetailBuf,
     /// Ring buffer for wake lock events.
     KeepAliveOutputBuf,
     /// Ring buffer for NFC transceive events.
@@ -304,6 +319,10 @@ impl BpfMap {
             Self::GenericInstrumentationCallTimestampBuf => {
                 MAP_GENERIC_INSTRUMENTATION_CALL_TIMESTAMP_BUF_PATH
             }
+
+            Self::GenericInstrumentationV2CallDetailBuf => {
+                MAP_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF_PATH
+            }
             Self::KeepAliveOutputBuf => MAP_KEEP_ALIVE_OUTPUT_BUF_PATH,
             Self::NfcTransceiveOutputBuf => MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_PATH,
             Self::ProcessManagementSetUidTempAllowlistStateRecords => {
@@ -336,6 +355,10 @@ impl BpfMap {
             }
             MAP_GENERIC_INSTRUMENTATION_CALL_TIMESTAMP_BUF_FILENAME => {
                 Self::GenericInstrumentationCallTimestampBuf
+            }
+
+            MAP_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF_FILENAME => {
+                Self::GenericInstrumentationV2CallDetailBuf
             }
             MAP_KEEP_ALIVE_OUTPUT_BUF_FILENAME => Self::KeepAliveOutputBuf,
             MAP_NFC_TRANSCEIVE_NFC_OUTPUT_BUF_FILENAME => Self::NfcTransceiveOutputBuf,
@@ -385,6 +408,8 @@ pub enum InternalBpfMap {
     NfcTransceiveTidToUid,
     /// Internal bookkeeping map for the process management handler
     ProcessManagementProcessChangeOutputBuf,
+    /// Internal hash map for generic instrumentation V2 argument configs.
+    GenericInstrumentationV2ArgumentConfigs,
 }
 
 impl InternalBpfMap {
@@ -396,6 +421,9 @@ impl InternalBpfMap {
             Self::ProcessManagementProcessChangeOutputBuf => {
                 INTERNAL_MAP_PROCESS_MANAGEMENT_PROCESS_CHANGE_OUTPUT_BUF_PATH
             }
+            Self::GenericInstrumentationV2ArgumentConfigs => {
+                INTERNAL_MAP_GENERIC_INSTRUMENTATION_V2_ARGUMENT_CONFIGS_PATH
+            }
         }
     }
 }
@@ -406,15 +434,30 @@ pub fn all_bpf_sysfs_paths() -> Vec<&'static str> {
     use strum::IntoEnumIterator;
     let mut paths = Vec::new();
     for prog in BpfProgram::iter() {
+        if prog == BpfProgram::GenericInstrumentationV2CallDetail
+            && !uprobestats_flags_rust::generic_instrumentation()
+        {
+            continue;
+        }
         paths.push(prog.path());
     }
     for map in BpfMap::iter() {
+        if map == BpfMap::GenericInstrumentationV2CallDetailBuf
+            && !uprobestats_flags_rust::generic_instrumentation()
+        {
+            continue;
+        }
         paths.push(map.path());
     }
     for prog in InternalBpfProgram::iter() {
         paths.push(prog.path());
     }
     for map in InternalBpfMap::iter() {
+        if map == InternalBpfMap::GenericInstrumentationV2ArgumentConfigs
+            && !uprobestats_flags_rust::generic_instrumentation()
+        {
+            continue;
+        }
         paths.push(map.path());
     }
     paths
