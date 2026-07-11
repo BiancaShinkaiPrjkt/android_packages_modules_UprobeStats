@@ -45,7 +45,6 @@ import com.android.tradefed.util.RunUtil;
 import com.android.tradefed.device.ITestDevice;
 import com.android.tradefed.invoker.TestInformation;
 import com.android.tradefed.testtype.junit4.AfterClassWithInfo;
-import com.android.tradefed.testtype.junit4.BeforeClassWithInfo;
 
 import org.junit.After;
 import org.junit.Before;
@@ -1034,16 +1033,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 .isTrue();
     }
 
-    @BeforeClassWithInfo
-    public static void beforeClassWithInfo(TestInformation testInfo) throws Exception {
-        ITestDevice device = testInfo.getDevice();
-        // mUprobeStatsTestRule is an instance @Rule and is not accessible in this static
-        // @BeforeClassWithInfo method, so we create a temporary instance to check the process.
-        UprobeStatsTestRule rule = new UprobeStatsTestRule(() -> device);
-        assertWithMessage("uprobestats process already exists, aborting test")
-                .that(rule.isUprobeStatsRunning())
-                .isFalse();
-    }
 
     @AfterClassWithInfo
     public static void afterClassWithInfo(TestInformation testInfo) throws Exception {

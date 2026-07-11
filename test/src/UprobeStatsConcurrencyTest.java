@@ -110,7 +110,7 @@ public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
         long taskIdA = 201;
         long taskIdB = 202;
 
-        // 2. Start UprobeStats with both arbitrary configs
+        // 1. Start UprobeStats with both arbitrary configs
         mUprobeStatsTestRule.configureStatsDAndStartConcurrentTasksFromDifferentConfigs(
                 getClass(),
                 ARBITRARY_CONFIG_A,
@@ -127,16 +127,16 @@ public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
         mUprobeStatsTestRule.waitForBpfAttachment(
                 UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP);
 
-        // 3. Action: Trigger BPF A event (BatteryStatsService charging state change)
+        // 2. Action: Trigger BPF A event (BatteryStatsService charging state change)
         DeviceUtils.setChargingState(getDevice(), 2);
 
-        // 4. Action: Trigger BPF B event (deviceidle temp whitelist)
+        // 3. Action: Trigger BPF B event (deviceidle temp whitelist)
         getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.android.shell");
 
         // Verify daemon is running while tasks are executing
         assertThat(mUprobeStatsTestRule.isUprobeStatsRunning()).isTrue();
 
-        // 5. Verification: Verify both atoms are emitted
+        // 4. Verification: Verify both atoms are emitted
 
         // Verify BPF A atom
         mUprobeStatsTestRule.waitForExtensionAtom(
@@ -161,7 +161,7 @@ public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
         // 1. Disruptive App setup
         getDevice().executeShellCommand("am force-stop com.android.uprobestats.disruptive");
 
-        // 3. Accessibility setup
+        // 2. Accessibility setup
         final String accessibilityPkg = "com.android.uprobestats.accessibility";
         getDevice()
                 .executeShellCommand(
@@ -174,7 +174,7 @@ public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
                 .executeShellCommand(
                         "pm revoke " + accessibilityPkg + " android.permission.CAMERA");
 
-        // 4. Start UprobeStats with multiple concurrent tasks, each with a different config and
+        // 3. Start UprobeStats with multiple concurrent tasks, each with a different config and
         // task ID.
         List<String> configs =
                 List.of(
@@ -186,7 +186,7 @@ public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
 
         // Arbitrary unique Task IDs for this test case. They must be unique to avoid
         // interference but do not map to predefined system constants.
-        List<Long> taskIds = List.of(305L, 306L, 307L, 308L, 310L);
+        List<Long> taskIds = List.of(305L, 306L, 307L, 308L, 309L);
 
         mUprobeStatsTestRule.configureStatsDAndStartMultipleConcurrentTasks(
                 getClass(),
