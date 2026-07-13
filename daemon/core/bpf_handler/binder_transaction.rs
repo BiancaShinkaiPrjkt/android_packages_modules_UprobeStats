@@ -1,15 +1,15 @@
 use crate::{
     atom::{AtomWriter, Field, FieldAnnotation, UnstructuredAtom, Value as AtomValue},
     bpf_handler::{
-        dynamic_instrumentation_payload::DynamicInstrumentationPayload,
-        get_current_timestamp_millis, Handler,
+        Handler, dynamic_instrumentation_payload::DynamicInstrumentationPayload,
+        get_current_timestamp_millis,
     },
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::{AtomConfig, EventMode, ResolvedTask},
     string::bytes_as_nonempty_str,
 };
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use log::debug;
 use uprobestats_bpf_structs::BinderTransaction;
 use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Event::Event;
@@ -145,7 +145,7 @@ mod test {
     use super::*;
     use crate::bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId;
     use crate::{
-        atom::{test::TestAtomWriter, UnstructuredAtom, Value},
+        atom::{UnstructuredAtom, Value, test::TestAtomWriter},
         bpf_types::BpfProgram,
         bridge_service::test::TestUprobeStatsBridgeService,
         config_resolver::{
@@ -210,9 +210,11 @@ mod test {
                 },
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters,
+                resolved_arguments: Vec::new(),
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
+            generic_delivery_config: None,
         };
         (handler, task)
     }

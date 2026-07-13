@@ -12,7 +12,8 @@ use uprobestats_proto::config::{
     uprobestats_config::{
         Task,
         task::{
-            ProbeConfig, StatsdLoggingConfig, TargetProcessSelection,
+            ArgumentConfig, DeliveryConfig, InstrumentationConfig, ProbeConfig,
+            StatsdLoggingConfig, TargetProcessSelection, ValueType,
             binder_transaction_filter::method_config,
             binder_transaction_filter::method_config::AtomFieldPosition,
         },
@@ -40,6 +41,8 @@ pub struct ResolvedTask {
     pub statsd_logging_config: Option<StatsdLoggingConfig>,
     /// The individual probes for the task.
     pub resolved_probes: Vec<ResolvedProbe>,
+    /// V2 delivery config (if applicable)
+    pub generic_delivery_config: Option<DeliveryConfig>,
 }
 
 /// Validated probe configuration + resolved offsets.
@@ -53,6 +56,67 @@ pub struct ResolvedProbe {
     pub bpf_program: BpfProgram,
     /// Binder transaction filters (if applicable), keyed by binder interface name.
     pub binder_transaction_filters: HashMap<String, InterfaceConfig>,
+    /// Resolved arguments in userspace representation
+    pub resolved_arguments: Vec<ResolvedArgumentConfig>,
+}
+
+/// Common delivery metadata shared across argument configurations.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArgumentDeliveryConfig {
+    /// The parameter index in the method signature.
+    pub parameter_index: usize,
+    /// The key name used for EventService delivery.
+    pub bundle_key: Option<String>,
+    /// The field index used for StatsD custom atom delivery.
+    pub atom_field_index: Option<u32>,
+}
+
+/// Where an argument is passed when a method is invoked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArgumentLocation {
+    /// Passed in a CPU register (register index 0–7).
+    Register(u8),
+    /// Passed on the stack at the specified byte offset from SP.
+    StackOffset(u16),
+}
+
+impl ArgumentLocation {
+    /// Returns true if the argument is located on the stack.
+    pub fn on_stack(&self) -> bool {
+        matches!(self, Self::StackOffset(_))
+    }
+
+    /// Returns the raw source offset (register index or stack offset).
+    pub fn source_offset(&self) -> u16 {
+        match *self {
+            Self::Register(reg) => reg.into(),
+            Self::StackOffset(offset) => offset,
+        }
+    }
+}
+
+/// A clean, safe userspace representation of a BPF argument recording instruction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedInstruction {
+    /// The argument location (register or stack offset).
+    pub location: ArgumentLocation,
+    /// The value type of the argument.
+    pub value_type: ValueType,
+    /// The assigned eBPF storage slot.
+    pub slot_index: u8,
+    /// Nested Java object field path depth.
+    pub path_length: u8,
+    /// Nested Java object field offsets.
+    pub field_offsets: [u16; 3],
+}
+
+/// A fully resolved and validated method argument configuration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedArgumentConfig {
+    /// Common delivery metadata.
+    pub delivery: ArgumentDeliveryConfig,
+    /// The low-level BPF instruction details.
+    pub bpf_instruction: ResolvedInstruction,
 }
 
 /// Configuration for a specific binder interface.
@@ -218,6 +282,12 @@ fn resolve_single_task(
     process_resolver: &impl ProcessResolver,
     offset_resolver: &impl OffsetResolver,
 ) -> Result<ResolvedTask> {
+    if task.instrumentation_config.is_some() && !uprobestats_flags_rust::generic_instrumentation() {
+        bail!(
+            "generic_instrumentation flag is disabled, rejecting task with instrumentation_config"
+        );
+    }
+
     let bpf_maps: Result<HashSet<BpfMap>> = task
         .bpf_maps
         .iter()
@@ -250,8 +320,17 @@ fn resolve_single_task(
         duration,
     )?;
 
-    let resolved_probes =
-        resolve_probes(task.probe_configs.clone(), &resolved_process, offset_resolver)?;
+    let resolved_probes = resolve_probes(
+        task.probe_configs.clone(),
+        &resolved_process,
+        offset_resolver,
+        task.instrumentation_config.clone().into_option().as_ref(),
+    )?;
+
+    let generic_delivery_config = task
+        .instrumentation_config
+        .as_ref()
+        .and_then(|config| config.delivery_config.clone().into_option());
 
     Ok(ResolvedTask {
         id,
@@ -260,6 +339,7 @@ fn resolve_single_task(
         bpf_maps,
         statsd_logging_config,
         resolved_probes,
+        generic_delivery_config,
     })
 }
 
@@ -267,7 +347,9 @@ fn resolve_probes(
     probe_configs: Vec<ProbeConfig>,
     resolved_process: &ResolvedProcess,
     resolver: &impl OffsetResolver,
+    instrumentation_config: Option<&InstrumentationConfig>,
 ) -> Result<Vec<ResolvedProbe>> {
+    let arch = get_current_arch()?;
     probe_configs
         .into_iter()
         .map(|probe| {
@@ -301,11 +383,18 @@ fn resolve_probes(
                 )
             })?;
 
+            let resolved_arguments = if let Some(config) = instrumentation_config {
+                resolve_instrumentation_config(config, &method_descriptor, arch)?
+            } else {
+                Vec::new()
+            };
+
             Ok(ResolvedProbe {
                 method_descriptor,
                 offsets,
                 bpf_program,
                 binder_transaction_filters,
+                resolved_arguments,
             })
         })
         .collect::<Result<Vec<_>>>()
@@ -469,6 +558,197 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Arch {
+    Arm64,
+    X86_64,
+}
+
+fn get_current_arch() -> Result<Arch> {
+    match std::env::consts::ARCH {
+        "aarch64" => Ok(Arch::Arm64),
+        "x86_64" => Ok(Arch::X86_64),
+        _ => bail!("Unsupported architecture: {}", std::env::consts::ARCH),
+    }
+}
+
+fn map_type_string_to_value_type(type_str: &str) -> Option<ValueType> {
+    match type_str {
+        "boolean" => Some(ValueType::VALUE_TYPE_BOOL),
+        "int" => Some(ValueType::VALUE_TYPE_INT32),
+        "long" => Some(ValueType::VALUE_TYPE_INT64),
+        "byte" => Some(ValueType::VALUE_TYPE_BYTE),
+        "short" => Some(ValueType::VALUE_TYPE_SHORT),
+        "char" => Some(ValueType::VALUE_TYPE_CHAR),
+        _ => None,
+    }
+}
+
+fn validate_argument_config(
+    config: &ArgumentConfig,
+    method_descriptor: &MethodDescriptor,
+    has_event_service: bool,
+    has_statsd: bool,
+) -> Result<(ArgumentDeliveryConfig, ValueType)> {
+    let parameter_index =
+        config.parameter_index.ok_or_else(|| anyhow!("parameter_index is required"))? as usize;
+
+    if has_event_service {
+        let bundle_key = config.bundle_key.as_ref().ok_or_else(|| {
+            anyhow!("bundle_key is required when event_service_config is configured")
+        })?;
+        ensure!(
+            !bundle_key.is_empty(),
+            "bundle_key must be non-empty when event_service_config is configured"
+        );
+    }
+
+    let atom_field_index = if has_statsd {
+        let index = config.atom_field_index.ok_or_else(|| {
+            anyhow!("atom_field_index is required when statsd_config is configured")
+        })? as u32;
+        ensure!(index > 0, "atom_field_index must be a positive integer");
+        Some(index)
+    } else {
+        None
+    };
+
+    if parameter_index >= method_descriptor.fully_qualified_parameters.len() {
+        bail!(
+            "parameter_index {} is out of bounds for method with {} parameters",
+            parameter_index,
+            method_descriptor.fully_qualified_parameters.len()
+        );
+    }
+
+    let param_type = &method_descriptor.fully_qualified_parameters[parameter_index];
+    let val_type = map_type_string_to_value_type(param_type);
+
+    if let Some(java_obj_config) = config.java_object_config.as_ref() {
+        if !java_obj_config.java_object_field_path.is_empty() {
+            bail!("Nested field extraction is not supported in this version");
+        }
+        if let Some(proto_val_type) = java_obj_config.value_type {
+            let proto_val_type = proto_val_type.enum_value_or_default();
+            if proto_val_type == ValueType::VALUE_TYPE_STRING
+                || proto_val_type == ValueType::VALUE_TYPE_ARRAY
+            {
+                bail!("String and Array extraction are not supported in this version");
+            }
+            if let Some(sig_val_type) = val_type {
+                if sig_val_type != proto_val_type {
+                    bail!(
+                        "Configured value_type {:?} does not match method signature type {:?}",
+                        proto_val_type,
+                        sig_val_type
+                    );
+                }
+            } else {
+                bail!(
+                    "Configured value_type {:?} for non-primitive parameter {}",
+                    proto_val_type,
+                    param_type
+                );
+            }
+        }
+    }
+
+    let Some(resolved_val_type) = val_type else {
+        bail!("Unsupported parameter type for generic instrumentation: {}", param_type);
+    };
+
+    Ok((
+        ArgumentDeliveryConfig {
+            parameter_index,
+            bundle_key: config.bundle_key.clone(),
+            atom_field_index,
+        },
+        resolved_val_type,
+    ))
+}
+
+fn resolve_instrumentation_config(
+    instrumentation_config: &InstrumentationConfig,
+    method_descriptor: &MethodDescriptor,
+    arch: Arch,
+) -> Result<Vec<ResolvedArgumentConfig>> {
+    let delivery_config = instrumentation_config.delivery_config.as_ref();
+    let has_event_service = delivery_config.and_then(|d| d.event_service_config.as_ref()).is_some();
+    let has_statsd = delivery_config.and_then(|d| d.statsd_config.as_ref()).is_some();
+
+    ensure!(
+        has_event_service || has_statsd,
+        "InstrumentationConfig must configure at least one delivery target (event_service_config or statsd_config)"
+    );
+
+    // TODO(b/530240655): Read `is_static` from the configuration (`ProbeConfig` /
+    // `InstrumentationConfig`) and pass it down when computing parameter register and stack slot
+    // locations so static methods correctly map to X1 instead of X2.
+    let validated_configs = instrumentation_config
+        .argument_configs
+        .iter()
+        .map(|config| {
+            validate_argument_config(config, method_descriptor, has_event_service, has_statsd)
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    validated_configs
+        .into_iter()
+        .enumerate()
+        .map(|(slot_index, (delivery, value_type))| {
+            if slot_index >= 6 {
+                bail!("Too many primitive arguments configured (max 6)");
+            }
+
+            // TODO(b/530240655): This calculation unconditionally assumes an instance method (`+ 2` for
+            // `ArtMethod*` and `this`). For static methods, parameter register/stack positions start at
+            // `+ 1` (`X1`/`RSI`) and cumulative_bytes bias begins at 8 instead of 12. Once `is_static` is passed
+            // down from the protobuf configuration (`ProbeConfig`), dynamically compute `position = parameter_index
+            // + (if is_static { 1 } else { 2 })` and adjust `cumulative_bytes` starting bias.
+            let position = delivery.parameter_index + 2; // X0 = ArtMethod, X1 = this
+            let location = match arch {
+                Arch::Arm64 => {
+                    if position < 8 {
+                        ArgumentLocation::Register(
+                            position.try_into().expect("Register index must fit in u8"),
+                        )
+                    } else {
+                        ArgumentLocation::StackOffset(
+                            ((position - 8) * 8)
+                                .try_into()
+                                .expect("Method stack offset must fit in u16"),
+                        )
+                    }
+                }
+                Arch::X86_64 => {
+                    if position < 6 {
+                        ArgumentLocation::Register(
+                            position.try_into().expect("Register index must fit in u8"),
+                        )
+                    } else {
+                        ArgumentLocation::StackOffset(
+                            ((position - 6) * 8)
+                                .try_into()
+                                .expect("Method stack offset must fit in u16"),
+                        )
+                    }
+                }
+            };
+
+            Ok(ResolvedArgumentConfig {
+                delivery,
+                bpf_instruction: ResolvedInstruction {
+                    location,
+                    value_type,
+                    slot_index: slot_index.try_into().expect("Slot index must fit in u8"),
+                    path_length: 0,
+                    field_offsets: [0; 3],
+                },
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,7 +758,8 @@ mod tests {
         uprobestats_config::{
             Task,
             task::{
-                BinderTransactionFilter, ProbeConfig,
+                ArgumentConfig, BinderTransactionFilter, JavaObjectConfig, ProbeConfig,
+                StatsdConfig,
                 binder_transaction_filter::MethodConfig as ProtoMethodConfig,
                 binder_transaction_filter::method_config::{
                     AtomConfig as ProtoAtomConfig, EventServiceConfig as ProtoEventServiceConfig,
@@ -568,7 +849,7 @@ mod tests {
         probes: Vec<ProbeConfig>,
         resolver: &impl OffsetResolver,
     ) -> Result<Vec<ResolvedProbe>> {
-        resolve_probes(probes, &default_resolved_process(), resolver)
+        resolve_probes(probes, &default_resolved_process(), resolver, None)
     }
 
     struct MockProcessResolver {
@@ -935,5 +1216,282 @@ mod tests {
 
         let result = resolve_binder_transaction_filters(&probe, BINDER_BPF_PROGRAM_NAME);
         assert_err_contains(result, "binder_transaction_filter.method_configs must be non-empty");
+    }
+
+    fn make_instrumentation_config_with_statsd() -> InstrumentationConfig {
+        let mut inst_config = InstrumentationConfig::new();
+        let mut delivery_config = DeliveryConfig::new();
+        let mut statsd_config = StatsdConfig::new();
+        statsd_config.set_atom_id(12345);
+        delivery_config.statsd_config = Some(statsd_config).into();
+        inst_config.delivery_config = Some(delivery_config).into();
+        inst_config
+    }
+
+    #[test]
+    fn resolves_instrumentation_config() {
+        let is_flag_enabled = uprobestats_flags_rust::generic_instrumentation();
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters =
+            vec!["int".to_string(), "long".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+        let mut arg2 = ArgumentConfig::new();
+        arg2.set_parameter_index(1);
+        arg2.set_atom_field_index(2);
+        inst_config.argument_configs = vec![arg1, arg2];
+        task.instrumentation_config = Some(inst_config).into();
+
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+
+        if is_flag_enabled {
+            let resolved_task = result.unwrap();
+            let probe = &resolved_task.resolved_probes[0];
+            assert_eq!(probe.resolved_arguments.len(), 2);
+            let args = &probe.resolved_arguments;
+            assert_eq!(args[0].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT32);
+            assert_eq!(args[0].bpf_instruction.slot_index, 0);
+            assert_eq!(args[1].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT64);
+            assert_eq!(args[1].bpf_instruction.slot_index, 1);
+            let arch = get_current_arch().unwrap();
+            let expected_location_0 = match arch {
+                Arch::Arm64 => ArgumentLocation::Register(2),
+                Arch::X86_64 => ArgumentLocation::Register(2),
+            };
+            assert_eq!(args[0].bpf_instruction.location, expected_location_0);
+        } else {
+            assert_err_contains(result, "generic_instrumentation flag is disabled");
+        }
+    }
+
+    #[test]
+    fn rejects_nested_field_configs() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["int".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+        let mut java_config = JavaObjectConfig::new();
+        java_config.java_object_field_path = vec!["field".to_string()];
+        arg1.java_object_config = Some(java_config).into();
+
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(result, "Nested field extraction is not supported");
+    }
+
+    #[test]
+    fn rejects_unsupported_signature_types() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["com.example.Foo".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(result, "Unsupported parameter type");
+    }
+
+    #[test]
+    fn rejects_string_and_array_configs() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["java.lang.String".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+
+        let mut java_config = JavaObjectConfig::new();
+        java_config.set_value_type(ValueType::VALUE_TYPE_STRING);
+        arg1.java_object_config = Some(java_config).into();
+
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(result, "String and Array extraction are not supported");
+    }
+
+    #[test]
+    fn rejects_missing_delivery_target() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["int".to_string()];
+
+        let mut inst_config = InstrumentationConfig::new();
+        let delivery_config = DeliveryConfig::new();
+        inst_config.delivery_config = Some(delivery_config).into();
+
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(
+            result,
+            "InstrumentationConfig must configure at least one delivery target",
+        );
+    }
+
+    #[test]
+    fn rejects_too_many_arguments() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["int".to_string(); 7];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut configs = Vec::new();
+        for i in 0..7 {
+            let mut arg = ArgumentConfig::new();
+            arg.set_parameter_index(i as i32);
+            arg.set_atom_field_index(i + 1);
+            configs.push(arg);
+        }
+        inst_config.argument_configs = configs;
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(result, "Too many primitive arguments configured (max 6)");
+    }
+
+    #[test]
+    fn resolves_stack_arguments() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["int".to_string(); 10];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(8);
+        arg1.set_atom_field_index(1);
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+
+        let resolved_task = result.unwrap();
+        let probe = &resolved_task.resolved_probes[0];
+        let arg = &probe.resolved_arguments[0];
+
+        let arch = get_current_arch().unwrap();
+        let expected_location = match arch {
+            Arch::Arm64 => ArgumentLocation::StackOffset(16),
+            Arch::X86_64 => ArgumentLocation::StackOffset(32),
+        };
+        assert_eq!(arg.bpf_instruction.location, expected_location);
     }
 }

@@ -501,7 +501,9 @@ mod tests {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters: HashMap::new(),
+                resolved_arguments: Vec::new(),
             }],
+            generic_delivery_config: None,
         }
     }
 

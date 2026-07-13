@@ -10,8 +10,8 @@ use std::{
     collections::HashMap,
     fmt::Debug,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -144,13 +144,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::test::TestAtomWriter;
     use crate::atom::CodegenAtom;
+    use crate::atom::test::TestAtomWriter;
     use crate::config_resolver::{ResolvedProcess, ResolvedTask};
     use anyhow::anyhow;
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     struct TestBpfRingBuffer<T> {
@@ -225,6 +225,7 @@ mod tests {
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
             resolved_probes: vec![],
+            generic_delivery_config: None,
         }
     }
 
