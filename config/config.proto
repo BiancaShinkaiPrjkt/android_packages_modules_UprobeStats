@@ -43,6 +43,11 @@ message UprobestatsConfig {
       repeated string fully_qualified_parameters = 6;
 
       repeated BinderTransactionFilter binder_transaction_filters = 7;
+
+      // TODO(b/530240655): Add `optional bool is_static = 8;` to specify whether
+      // the targeted method is a static or instance method so the userspace
+      // config resolver can properly adjust argument register (X1 vs X2) and
+      // stack slot offsets.
     }
 
     repeated ProbeConfig probe_configs = 1;
@@ -164,6 +169,9 @@ message UprobestatsConfig {
     // Configures extraction of a specific method argument.
     message ArgumentConfig {
       // The 0-based index of the parameter in the method signature.
+      // TODO(b/530240655): Clarify `parameter_index` indexing behavior across
+      // static vs instance methods, and add ensure this parameter properly
+      // handles `this` for instance methods.
       optional int32 parameter_index = 1;
       // The key name under which the extracted value is placed in the Bundle
       // when delivering to the EventService.

@@ -354,6 +354,7 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
+            generic_delivery_config: None,
         };
         (handler, task)
     }
@@ -383,6 +384,7 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
+            generic_delivery_config: None,
         };
         (handler, task)
     }

@@ -1,5 +1,6 @@
 //! Core functions for managing the execution of uprobestats tasks.
 //! Functions should be called in the order documented.
+use crate::bpf_map::generic_argument_configs::GenericArgumentConfigsBpfMap;
 use crate::bpf_map::nfc_transceive::NfcTransceiveTidToUidBpfMap;
 use crate::{
     bpf_handler::poll_registry,
@@ -18,7 +19,7 @@ use uprobestats_bpf::{
 };
 use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use uprobestats_core::bpf_types::InternalBpfMap;
-use uprobestats_core::config_resolver::{self, ConfigError, ResolvedTask};
+use uprobestats_core::config_resolver::{self, ConfigError, ResolvedInstruction, ResolvedTask};
 use uprobestats_core::task::{TaskInterface, TaskManager};
 
 struct AndroidTaskInterface;
@@ -90,8 +91,22 @@ impl TaskInterface for AndroidTaskInterface {
                 let accessor = BpfMapAccessor::<NfcTransceiveTidToUidBpfMap>::new()?;
                 accessor.drain()?;
             }
+            InternalBpfMap::GenericInstrumentationV2ArgumentConfigs => {
+                let accessor = BpfMapAccessor::<GenericArgumentConfigsBpfMap>::new()?;
+                accessor.drain()?;
+            }
             _ => bail!("Unsupported internal map: {:?}", map),
         }
+        Ok(())
+    }
+
+    fn write_generic_argument_configs(
+        &mut self,
+        method_id: u64,
+        configs: &[ResolvedInstruction; 6],
+    ) -> Result<()> {
+        let accessor = BpfMapAccessor::<GenericArgumentConfigsBpfMap>::new()?;
+        accessor.put(&method_id, configs, UpdateMapElemFlags::Upsert)?;
         Ok(())
     }
 }

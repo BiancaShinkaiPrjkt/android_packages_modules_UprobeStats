@@ -18,6 +18,7 @@ rust_library {
         "libuprobestats_android_statsd",
         "libuprobestats_bpf",
         "libuprobestats_bpf_bindgen",
+        "libuprobestats_bpf_structs",
         "libuprobestats_core",
         "libzerocopy",
         "uprobestats-bridge-service-aidl-rust",

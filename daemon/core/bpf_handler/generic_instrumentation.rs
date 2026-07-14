@@ -4,7 +4,7 @@ use crate::{
     bpf_types::{BpfMap, BpfProgram},
     config_resolver::ResolvedTask,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use log::{debug, trace};
 use uprobestats_bpf_structs::{CallResult, CallTimestamp};
 
@@ -102,7 +102,7 @@ unsafe impl<A: AtomWriter<UnstructuredAtom>> Handler for CallResultHandler<A> {
 mod test {
     use super::*;
     use crate::{
-        atom::{test::TestAtomWriter, Field, UnstructuredAtom, Value},
+        atom::{Field, UnstructuredAtom, Value, test::TestAtomWriter},
         config_resolver::{ResolvedProcess, ResolvedTask},
     };
     use anyhow::Result;
@@ -121,6 +121,7 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: Some(statsd_logging_config),
+            generic_delivery_config: None,
         }
     }
 
@@ -132,6 +133,7 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
+            generic_delivery_config: None,
         }
     }
 

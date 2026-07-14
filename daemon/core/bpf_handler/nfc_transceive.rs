@@ -174,6 +174,7 @@ mod tests {
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
             resolved_probes: Vec::new(),
+            generic_delivery_config: None,
         };
         assert!(handler.on_item(&task, &item).is_ok());
     }

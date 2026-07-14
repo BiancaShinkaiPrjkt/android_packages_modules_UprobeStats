@@ -2,13 +2,14 @@
 use anyhow::Result;
 use std::marker::PhantomData;
 use uprobestats_bpf::{
-    bpf_map_close, bpf_map_delete_elem, bpf_map_get_first_key, bpf_map_lookup_elem,
-    bpf_map_open_exclusive_rw, bpf_map_update_elem, UpdateMapElemFlags,
+    UpdateMapElemFlags, bpf_map_close, bpf_map_delete_elem, bpf_map_get_first_key,
+    bpf_map_lookup_elem, bpf_map_open_exclusive_rw, bpf_map_update_elem,
 };
 use uprobestats_bpf_bindgen::BpfMapHandle;
 use uprobestats_core::bpf_map::BpfMap;
 
 pub mod binder_transaction;
+pub mod generic_argument_configs;
 pub mod nfc_transceive;
 
 /// Provides safe access to a BPF map.

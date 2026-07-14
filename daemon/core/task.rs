@@ -1,7 +1,7 @@
 //! Task management core functionality
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::{BpfMap, InternalBpfMap};
-use crate::config_resolver::{InterfaceConfig, ResolvedTask};
+use crate::config_resolver::{InterfaceConfig, ResolvedInstruction, ResolvedTask};
 use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
 use anyhow::{Result, anyhow, bail};
 use log::{debug, error, info, trace};
@@ -46,6 +46,13 @@ pub trait TaskInterface {
 
     /// Drains the specified internal BPF map by its enum type.
     fn drain_internal_map(&mut self, map: InternalBpfMap) -> Result<()>;
+
+    /// Writes generic argument configs for a method.
+    fn write_generic_argument_configs(
+        &mut self,
+        method_id: u64,
+        configs: &[ResolvedInstruction; 6],
+    ) -> Result<()>;
 }
 
 /// Tracks actively polled BPF maps and detects conflicts between tasks.
@@ -449,6 +456,14 @@ mod tests {
             Ok(())
         }
 
+        fn write_generic_argument_configs(
+            &mut self,
+            _method_id: u64,
+            _configs: &[ResolvedInstruction; 6],
+        ) -> Result<()> {
+            Ok(())
+        }
+
         fn attach_uprobe(
             &mut self,
             _container_path: String,
@@ -501,7 +516,9 @@ mod tests {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters: HashMap::new(),
+                resolved_arguments: Vec::new(),
             }],
+            generic_delivery_config: None,
         }
     }
 
