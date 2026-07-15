@@ -1,8 +1,12 @@
 //! Task management core functionality
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::{BpfMap, InternalBpfMap};
-use crate::config_resolver::{InterfaceConfig, ResolvedInstruction, ResolvedTask};
+use crate::config_resolver::{
+    ArgumentLocation, InterfaceConfig, ResolvedInstruction, ResolvedTask,
+};
 use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
+use uprobestats_proto::config::uprobestats_config::task::ValueType;
+
 use anyhow::{Result, anyhow, bail};
 use log::{debug, error, info, trace};
 use std::collections::HashMap;
@@ -149,88 +153,160 @@ pub fn execute<T, W>(
     T: TaskInterface,
     W: AtomWriter<CodegenAtom>,
 {
-    // Drain internal maps on startup to prevent stale data.
-    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
-        writer.write(
-            InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskExecutionFailed, task.id)
-                .build(),
-        );
-        error!("Failed to clear Binder map on startup: {:?}", e);
+    // Pre-Setup Phase: Ensure a clean state and initialize BPF maps.
+    if !drain_internal_maps(
+        task_interface,
+        task,
+        writer,
+        UprobeStatsInternalErrorType::BinderFilterSetupFailed,
+    ) {
         return;
+    }
+
+    execute_task(task, task_interface, writer, poll_fn);
+
+    // Teardown Phase: Unconditionally clean up internal maps after execution.
+    drain_internal_maps(
+        task_interface,
+        task,
+        writer,
+        UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
+    );
+}
+
+/// Drains internal BPF maps to prevent stale data from prior runs or clean up after execution.
+///
+/// Emits `error_type` if any map fails to drain.
+/// Returns `true` if all maps drained successfully, or `false` on failure.
+fn drain_internal_maps<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
+    task_interface: &mut T,
+    task: &ResolvedTask,
+    writer: &mut W,
+    error_type: UprobeStatsInternalErrorType,
+) -> bool {
+    let mut success = true;
+
+    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
+        error!("Failed to clear Binder map: {:?}", e);
+        success = false;
     }
 
     if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::NfcTransceiveTidToUid) {
-        writer.write(
-            InternalErrorBuilder::new(UprobeStatsInternalErrorType::TaskExecutionFailed, task.id)
-                .build(),
-        );
-        error!("Failed to clear NFC map on startup: {:?}", e);
+        error!("Failed to clear NFC map: {:?}", e);
+        success = false;
+    }
+
+    if uprobestats_flags_rust::generic_instrumentation() {
+        if let Err(e) = task_interface
+            .drain_internal_map(InternalBpfMap::GenericInstrumentationV2ArgumentConfigs)
+        {
+            error!("Failed to clear generic argument configs: {:?}", e);
+            success = false;
+        }
+    }
+
+    if !success {
+        writer.write(InternalErrorBuilder::new(error_type, task.id).build());
+    }
+
+    success
+}
+
+fn execute_task<T, W>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+    writer: &mut W,
+    poll_fn: impl Fn(BpfMap, &ResolvedTask, Duration) -> Result<()> + Sync,
+) where
+    T: TaskInterface,
+    W: AtomWriter<CodegenAtom>,
+{
+    // Task Setup: Write resolved configs to BPF maps
+    if populate_internal_maps(task, task_interface, writer).is_err() {
         return;
     }
 
-    match setup_binder_filters(task, task_interface) {
-        Ok(()) => {
-            if let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) {
-                let (error_type, failure_point, bpf_program, bpf_map) =
-                    match e.downcast_ref::<UprobeStatsError>() {
-                        Some(u_err) => {
-                            let (err_type, point) = match &u_err.kind {
-                                UprobeStatsErrorKind::BpfProgramError(p) => {
-                                    (UprobeStatsInternalErrorType::BpfProgramError, *p)
-                                }
-                                UprobeStatsErrorKind::BpfDataInvalid(p) => {
-                                    (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *p)
-                                }
-                                UprobeStatsErrorKind::BpfRingBufferPollFailed(_) => {
-                                    (UprobeStatsInternalErrorType::BpfRingBufferPollFailed, 0)
-                                }
-                                UprobeStatsErrorKind::BpfProgramAttachFailed(_) => {
-                                    (UprobeStatsInternalErrorType::BpfProgramAttachFailed, 0)
-                                }
-                                UprobeStatsErrorKind::BpfRingBufferCreateFailed(_) => {
-                                    (UprobeStatsInternalErrorType::BpfRingBufferCreateFailed, 0)
-                                }
-                                UprobeStatsErrorKind::GenericError(_) => {
-                                    (UprobeStatsInternalErrorType::TaskExecutionFailed, 0)
-                                }
-                            };
-                            (err_type, point, u_err.bpf_program, u_err.bpf_map)
-                        }
-                        None => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0, None, None),
-                    };
+    // Execution Phase: Attach BPF probes and poll maps.
+    let Err(e) = attach_probes_and_poll_maps(task, task_interface, writer, poll_fn) else {
+        return;
+    };
 
-                writer.write(CodegenAtom::UprobeStatsInternalError {
-                    error_type,
-                    task_id: task.id,
-                    bpf_program,
-                    bpf_map,
-                    failure_point,
-                });
-                error!("task execution failed: {e:?}");
+    let (error_type, failure_point, bpf_program, bpf_map) =
+        match e.downcast_ref::<UprobeStatsError>() {
+            Some(u_err) => {
+                let (err_type, point) = match &u_err.kind {
+                    UprobeStatsErrorKind::BpfProgramError(p) => {
+                        (UprobeStatsInternalErrorType::BpfProgramError, *p)
+                    }
+                    UprobeStatsErrorKind::BpfDataInvalid(p) => {
+                        (UprobeStatsInternalErrorType::BpfRingBufferDataInvalid, *p)
+                    }
+                    UprobeStatsErrorKind::BpfRingBufferPollFailed(_) => {
+                        (UprobeStatsInternalErrorType::BpfRingBufferPollFailed, 0)
+                    }
+                    UprobeStatsErrorKind::BpfProgramAttachFailed(_) => {
+                        (UprobeStatsInternalErrorType::BpfProgramAttachFailed, 0)
+                    }
+                    UprobeStatsErrorKind::BpfRingBufferCreateFailed(_) => {
+                        (UprobeStatsInternalErrorType::BpfRingBufferCreateFailed, 0)
+                    }
+                    UprobeStatsErrorKind::GenericError(_) => {
+                        (UprobeStatsInternalErrorType::TaskExecutionFailed, 0)
+                    }
+                };
+                (err_type, point, u_err.bpf_program, u_err.bpf_map)
             }
-            cleanup_binder_transaction_filters(task_interface, task, writer);
-        }
-        Err(e) => {
-            writer.write(
-                InternalErrorBuilder::new(
-                    UprobeStatsInternalErrorType::BinderFilterSetupFailed,
-                    task.id,
-                )
-                .build(),
-            );
-            error!(
-                "Failed to setup binder transaction filters. Abandoning execution of task: {e:?}"
-            );
-        }
-    }
+            None => (UprobeStatsInternalErrorType::TaskExecutionFailed, 0, None, None),
+        };
+
+    writer.write(CodegenAtom::UprobeStatsInternalError {
+        error_type,
+        task_id: task.id,
+        bpf_program,
+        bpf_map,
+        failure_point,
+    });
+    error!("task execution failed: {e:?}");
 }
 
-/// Step 3a: sets up the BPF map for binder transaction filters.
+/// Performs the synchronous setup for the task.
+///
+/// This helper orchestrates the configuration of the BPF maps for both generic argument configs
+/// and binder transaction filters.
+fn populate_internal_maps<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+    writer: &mut W,
+) -> Result<()> {
+    setup_generic_argument_configs(task, task_interface).inspect_err(|e| {
+        writer.write(
+            InternalErrorBuilder::new(
+                UprobeStatsInternalErrorType::BinderFilterSetupFailed,
+                task.id,
+            )
+            .build(),
+        );
+        error!("Failed to setup generic argument configs: {:?}", e);
+    })?;
+
+    setup_binder_filters(task, task_interface).inspect_err(|e| {
+        writer.write(
+            InternalErrorBuilder::new(
+                UprobeStatsInternalErrorType::BinderFilterSetupFailed,
+                task.id,
+            )
+            .build(),
+        );
+        error!("Failed to setup binder transaction filters. Abandoning execution: {:?}", e);
+    })?;
+
+    Ok(())
+}
+
+/// Sets up the BPF map for binder transaction filters.
 ///
 /// This function iterates through the resolved probes and, if any of them are for binder
 /// transactions, it creates and populates the necessary BPF map.
-///
-/// Once this step complete, Step 3c (draining the filters) *must* also complete.
 fn setup_binder_filters<T: TaskInterface>(
     task: &ResolvedTask,
     task_interface: &mut T,
@@ -274,34 +350,49 @@ fn write_binder_transaction_filter_to_bpf_map<T: TaskInterface>(
     Ok(())
 }
 
-/// Step 3c: drains the binder transaction filters map.
-///
-/// This function iterates through the resolved probes and, if any of them are for binder
-/// transactions, it drains the necessary BPF map.
-///
-/// This step must not fail, as the following cleanup steps are always required.
-fn cleanup_binder_transaction_filters<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
-    task_interface: &mut T,
+/// Sets up the BPF map for generic argument configurations.
+fn setup_generic_argument_configs<T: TaskInterface>(
     task: &ResolvedTask,
-    writer: &mut W,
-) {
-    if task.resolved_probes.iter().all(|p| p.binder_transaction_filters.is_empty()) {
-        return;
-    }
+    task_interface: &mut T,
+) -> Result<()> {
+    for probe in &task.resolved_probes {
+        if !probe.resolved_arguments.is_empty() {
+            let method_id = probe.offsets.method_identifier();
+            // Construct the fixed-size array element-by-element on the stack.
+            // Using `std::array::from_fn` avoids the need for mutable variables, loops,
+            // or heap allocations (Vec), and keeps lookup logic unified.
+            let bpf_configs = std::array::from_fn(|i| {
+                probe
+                    .resolved_arguments
+                    .iter()
+                    .find(|arg| usize::from(arg.bpf_instruction.slot_index) == i)
+                    .map(|arg| arg.bpf_instruction)
+                    // If less than 6 arguments are specified, populate empty slots with a
+                    // default placeholder. The BPF program ignores slots with VALUE_TYPE_UNKNOWN.
+                    .unwrap_or(ResolvedInstruction {
+                        location: ArgumentLocation::Register(0),
+                        value_type: ValueType::VALUE_TYPE_UNKNOWN,
+                        slot_index: i.try_into().expect("slot index conversion overflow"),
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    })
+            });
 
-    if let Err(e) = task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
-        writer.write(
-            InternalErrorBuilder::new(
-                UprobeStatsInternalErrorType::BinderFilterCleanupFailed,
-                task.id,
-            )
-            .build(),
-        );
-        error!("Failed to drain binder interface bpf map: {e:?}");
+            task_interface.write_generic_argument_configs(method_id, &bpf_configs).map_err(
+                |e| {
+                    let _ = task_interface.drain_internal_map(
+                        InternalBpfMap::GenericInstrumentationV2ArgumentConfigs,
+                    );
+                    anyhow!("Failed to write generic argument configs to BPF map: {}", e)
+                },
+            )?;
+            trace!("wrote generic argument configs for method {:#x} to bpf map", method_id);
+        }
     }
+    Ok(())
 }
 
-/// Step 3b: executes the blocking, long-running part of a task:
+/// Executes the blocking, long-running part of a task:
 /// - attaches the BPF probes
 /// - polls the BPF maps for the specified duration
 pub fn attach_probes_and_poll_maps<T, W>(
@@ -416,7 +507,7 @@ mod tests {
     use crate::bpf_types::BpfProgram;
     use crate::config_resolver::{
         ExecutableMethodFileOffsets, InterfaceConfig, MethodConfig, MethodDescriptor,
-        ResolvedProbe, ResolvedProcess, ResolvedTask,
+        ResolvedArgumentConfig, ResolvedProbe, ResolvedProcess, ResolvedTask,
     };
     use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex, mpsc};
@@ -434,6 +525,8 @@ mod tests {
         should_fail_discard_ring_buffer: bool,
         mock_map_content: HashMap<String, Vec<c_ulong>>,
         drained_maps: Vec<InternalBpfMap>,
+        written_configs: HashMap<u64, [ResolvedInstruction; 6]>,
+        should_fail_write_configs: bool,
     }
 
     impl TaskInterface for TestTaskInterface {
@@ -458,9 +551,13 @@ mod tests {
 
         fn write_generic_argument_configs(
             &mut self,
-            _method_id: u64,
-            _configs: &[ResolvedInstruction; 6],
+            method_id: u64,
+            configs: &[ResolvedInstruction; 6],
         ) -> Result<()> {
+            if self.should_fail_write_configs {
+                return Err(anyhow!("write_generic_argument_configs error"));
+            }
+            self.written_configs.insert(method_id, *configs);
             Ok(())
         }
 
@@ -534,10 +631,14 @@ mod tests {
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
 
-        assert_eq!(
-            task_interface.drained_maps,
-            vec![InternalBpfMap::BinderInterfaces, InternalBpfMap::NfcTransceiveTidToUid]
-        );
+        let mut expected_maps =
+            vec![InternalBpfMap::BinderInterfaces, InternalBpfMap::NfcTransceiveTidToUid];
+        if uprobestats_flags_rust::generic_instrumentation() {
+            expected_maps.push(InternalBpfMap::GenericInstrumentationV2ArgumentConfigs);
+        }
+        let expected_total: Vec<InternalBpfMap> =
+            expected_maps.iter().chain(expected_maps.iter()).cloned().collect();
+        assert_eq!(task_interface.drained_maps, expected_total);
     }
 
     #[test]
@@ -619,7 +720,7 @@ mod tests {
             .insert("foo".to_string(), interface_config);
 
         let mut task_interface =
-            TestTaskInterface { drain_binder_filter_map_successes: Some(2), ..Default::default() };
+            TestTaskInterface { drain_binder_filter_map_successes: Some(3), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
@@ -647,7 +748,7 @@ mod tests {
         assert_eq!(written.len(), 1);
         match &written[0] {
             CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
-                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
@@ -666,7 +767,7 @@ mod tests {
         assert_eq!(written.len(), 1);
         match &written[0] {
             CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
-                assert_eq!(error_type, &UprobeStatsInternalErrorType::TaskExecutionFailed);
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
@@ -894,6 +995,245 @@ mod tests {
                 assert_eq!(failure_point, &42);
             }
             _ => panic!("Expected UprobeStatsInternalError"),
+        }
+    }
+
+    fn create_test_task_with_generic_configs() -> ResolvedTask {
+        use uprobestats_proto::config::uprobestats_config::task::ValueType;
+        let mut task = create_test_task();
+        task.resolved_probes[0].bpf_program = BpfProgram::GenericInstrumentationV2CallDetail;
+        task.resolved_probes[0].resolved_arguments = vec![ResolvedArgumentConfig {
+            delivery: crate::config_resolver::ArgumentDeliveryConfig {
+                parameter_index: 0,
+                bundle_key: None,
+                atom_field_index: Some(1),
+            },
+            bpf_instruction: ResolvedInstruction {
+                location: ArgumentLocation::Register(1),
+                value_type: ValueType::VALUE_TYPE_INT32,
+                slot_index: 0,
+                path_length: 0,
+                field_offsets: [0; 3],
+            },
+        }];
+        task
+    }
+
+    #[test]
+    fn drain_internal_map_startup_third_failure_reports_error() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+        let task = create_test_task();
+        let mut task_interface =
+            TestTaskInterface { drain_binder_filter_map_successes: Some(2), ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn generic_argument_configs_setup_success_and_cleanup() {
+        use uprobestats_proto::config::uprobestats_config::task::ValueType;
+        let task = create_test_task_with_generic_configs();
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        // Verify configurations were written to mock BPF map
+        let method_id = task.resolved_probes[0].offsets.method_identifier();
+        let configs = task_interface.written_configs.get(&method_id).unwrap();
+
+        // First slot should be populated with our resolved instruction
+        assert_eq!(configs[0].value_type, ValueType::VALUE_TYPE_INT32);
+        assert_eq!(configs[0].location, ArgumentLocation::Register(1));
+        assert_eq!(configs[0].slot_index, 0);
+
+        for (i, config) in configs.iter().enumerate().skip(1) {
+            assert_eq!(config.value_type, ValueType::VALUE_TYPE_UNKNOWN);
+            assert_eq!(config.slot_index, i as u8);
+        }
+
+        // Verify that cleanup drained the map (meaning it was drained on startup AND teardown)
+        let expected_drained_count =
+            if uprobestats_flags_rust::generic_instrumentation() { 2 } else { 0 };
+        let drained_count = task_interface
+            .drained_maps
+            .iter()
+            .filter(|&&map| map == InternalBpfMap::GenericInstrumentationV2ArgumentConfigs)
+            .count();
+        assert_eq!(drained_count, expected_drained_count);
+    }
+
+    #[test]
+    fn generic_argument_configs_setup_failure_cleans_up() {
+        let task = create_test_task_with_generic_configs();
+        let mut task_interface =
+            TestTaskInterface { should_fail_write_configs: true, ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        // Verify execution failed and reported the error
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+
+        // Verify that teardown still drained the configs map (1 startup + 1 on setup failure + 1 on teardown)
+        let expected_drained_count =
+            if uprobestats_flags_rust::generic_instrumentation() { 3 } else { 1 };
+        let drained_count = task_interface
+            .drained_maps
+            .iter()
+            .filter(|&&map| map == InternalBpfMap::GenericInstrumentationV2ArgumentConfigs)
+            .count();
+        assert_eq!(drained_count, expected_drained_count);
+    }
+
+    #[test]
+    fn drain_internal_map_cleanup_failure_on_generic_configs_reports_error() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+        let task = create_test_task_with_generic_configs();
+        let mut task_interface =
+            TestTaskInterface { drain_binder_filter_map_successes: Some(5), ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert!(written.len() >= 2);
+        match written.last().unwrap() {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterCleanupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError as last atom, got {:?}", written.last()),
+        }
+    }
+
+    #[test]
+    fn write_generic_argument_configs_error_and_drain_error_propagates() {
+        let task = create_test_task_with_generic_configs();
+        let initial_successes =
+            if uprobestats_flags_rust::generic_instrumentation() { 3 } else { 2 };
+        let mut task_interface = TestTaskInterface {
+            should_fail_write_configs: true,
+            drain_binder_filter_map_successes: Some(initial_successes),
+            ..Default::default()
+        };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let written = &writer.written;
+        assert!(!written.is_empty());
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
+        }
+    }
+
+    #[test]
+    fn setup_generic_argument_configs_multiple_slots() {
+        use uprobestats_proto::config::uprobestats_config::task::ValueType;
+        let mut task = create_test_task();
+        task.resolved_probes[0].bpf_program = BpfProgram::GenericInstrumentationV2CallDetail;
+        task.resolved_probes[0].resolved_arguments = vec![
+            ResolvedArgumentConfig {
+                delivery: crate::config_resolver::ArgumentDeliveryConfig {
+                    parameter_index: 2,
+                    bundle_key: None,
+                    atom_field_index: Some(1),
+                },
+                bpf_instruction: ResolvedInstruction {
+                    location: ArgumentLocation::Register(3),
+                    value_type: ValueType::VALUE_TYPE_INT32,
+                    slot_index: 2,
+                    path_length: 0,
+                    field_offsets: [0; 3],
+                },
+            },
+            ResolvedArgumentConfig {
+                delivery: crate::config_resolver::ArgumentDeliveryConfig {
+                    parameter_index: 5,
+                    bundle_key: None,
+                    atom_field_index: Some(2),
+                },
+                bpf_instruction: ResolvedInstruction {
+                    location: ArgumentLocation::Register(6),
+                    value_type: ValueType::VALUE_TYPE_INT64,
+                    slot_index: 5,
+                    path_length: 0,
+                    field_offsets: [0; 3],
+                },
+            },
+        ];
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let method_id = task.resolved_probes[0].offsets.method_identifier();
+        let configs = task_interface.written_configs.get(&method_id).unwrap();
+
+        assert_eq!(configs[2].value_type, ValueType::VALUE_TYPE_INT32);
+        assert_eq!(configs[2].location, ArgumentLocation::Register(3));
+        assert_eq!(configs[2].slot_index, 2);
+
+        assert_eq!(configs[5].value_type, ValueType::VALUE_TYPE_INT64);
+        assert_eq!(configs[5].location, ArgumentLocation::Register(6));
+        assert_eq!(configs[5].slot_index, 5);
+
+        for i in [0, 1, 3, 4] {
+            assert_eq!(configs[i].value_type, ValueType::VALUE_TYPE_UNKNOWN);
+            assert_eq!(configs[i].slot_index, i as u8);
+        }
+    }
+
+    #[test]
+    fn populate_internal_maps_binder_filter_fails_after_generic_configs() {
+        let mut task = create_test_task_with_generic_configs();
+        let mut interface_config = InterfaceConfig::default();
+        let method_config = MethodConfig { event_service_config: None, atom_config: None };
+        interface_config.insert_method(1, method_config).unwrap();
+        task.resolved_probes[0]
+            .binder_transaction_filters
+            .insert("foo".to_string(), interface_config);
+
+        let mut task_interface =
+            TestTaskInterface { should_fail_add_binder_filter: true, ..Default::default() };
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let method_id = task.resolved_probes[0].offsets.method_identifier();
+        assert!(task_interface.written_configs.contains_key(&method_id));
+
+        let written = &writer.written;
+        assert_eq!(written.len(), 1);
+        match &written[0] {
+            CodegenAtom::UprobeStatsInternalError { error_type, .. } => {
+                assert_eq!(error_type, &UprobeStatsInternalErrorType::BinderFilterSetupFailed);
+            }
+            _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
     }
 }
