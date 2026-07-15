@@ -2,11 +2,11 @@
 use crate::bridge_service::DefaultUprobeStatsBridgeService;
 use crate::device_properties::DefaultDeviceProperties;
 use crate::is_at_least_cinnamon_bun;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use log::error;
 use std::{
     collections::HashMap,
-    sync::{atomic::AtomicBool, Arc, LazyLock},
+    sync::{Arc, LazyLock, atomic::AtomicBool},
     time::Duration,
 };
 use uprobestats_android_statsd::{AStatsEventWriter, CodegenAtomWriter};
@@ -15,7 +15,7 @@ use uprobestats_core::bpf_handler::bitmap_allocation::{
     BitmapAllocationHandlerV0, BitmapAllocationHandlerV1,
 };
 use uprobestats_core::bpf_handler::generic_instrumentation::{
-    CallResultHandler, CallTimestampHandler,
+    CallResultHandler, CallTimestampHandler, GenericCallResultHandler,
 };
 use uprobestats_core::bpf_handler::process_management::{
     SetUidTempAllowlistStateRecordHandler, UpdateDeviceIdleTempAllowlistRecordHandler,
@@ -24,12 +24,12 @@ use uprobestats_core::bpf_types::BpfMap;
 use uprobestats_core::error::{UprobeStatsError, UprobeStatsErrorKind};
 use uprobestats_core::{
     bpf_handler::{
+        Handler, HandlerRegistry,
         accessibility::AccessibilityHandler,
         binder_transaction::BinderTransactionHandler,
         disruptive_app::{BindServiceLockedHandler, ComponentEnabledSettingHandler},
         keepalive::KeepAliveHandler,
         nfc_transceive::NfcTransceiveHandler,
-        Handler, HandlerRegistry,
     },
     config_resolver::ResolvedTask,
 };
@@ -93,6 +93,7 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
     }
     register_handler::<CallTimestampHandler<AStatsEventWriter>>(&mut map);
     register_handler::<CallResultHandler<AStatsEventWriter>>(&mut map);
+    register_handler::<GenericCallResultHandler<AStatsEventWriter>>(&mut map);
     register_handler::<SetUidTempAllowlistStateRecordHandler<AStatsEventWriter>>(&mut map);
     register_handler::<UpdateDeviceIdleTempAllowlistRecordHandler<AStatsEventWriter>>(&mut map);
     if uprobestats_flags_rust::nfc_transceive() {
@@ -145,25 +146,17 @@ mod test {
                 .enumerate()
                 .map(|(i, &byte)| {
                     let hex = format!("{byte:02x}");
-                    if (i + 1) % 2 == 0 && i != chunk.len() - 1 {
-                        format!("{hex} ")
-                    } else {
-                        hex
-                    }
+                    if (i + 1) % 2 == 0 && i != chunk.len() - 1 { format!("{hex} ") } else { hex }
                 })
                 .collect::<Vec<String>>()
                 .join(" ");
             let padded_hex_str = format!("{hex_str:<48}"); // Pad to align ASCII
-                                                           // Format the ASCII representation
+            // Format the ASCII representation
             let ascii_str = chunk
                 .iter()
                 .map(
                     |&byte| {
-                        if byte.is_ascii_graphic() || byte == b' ' {
-                            byte as char
-                        } else {
-                            '.'
-                        }
+                        if byte.is_ascii_graphic() || byte == b' ' { byte as char } else { '.' }
                     },
                 )
                 .collect::<String>();
