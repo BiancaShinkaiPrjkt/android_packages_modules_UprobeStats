@@ -93,7 +93,9 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
     }
     register_handler::<CallTimestampHandler<AStatsEventWriter>>(&mut map);
     register_handler::<CallResultHandler<AStatsEventWriter>>(&mut map);
-    register_handler::<GenericCallResultHandler<AStatsEventWriter>>(&mut map);
+    register_handler::<GenericCallResultHandler<AStatsEventWriter, DefaultUprobeStatsBridgeService>>(
+        &mut map,
+    );
     register_handler::<SetUidTempAllowlistStateRecordHandler<AStatsEventWriter>>(&mut map);
     register_handler::<UpdateDeviceIdleTempAllowlistRecordHandler<AStatsEventWriter>>(&mut map);
     if uprobestats_flags_rust::nfc_transceive() {
