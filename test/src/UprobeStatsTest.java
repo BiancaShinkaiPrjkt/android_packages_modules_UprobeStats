@@ -347,6 +347,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             "generic_instrumentation_primitive_args.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG =
             "generic_instrumentation_v2_primitive_args.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_STRINGS_CONFIG =
+            "generic_instrumentation_v2_strings.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -368,9 +370,12 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_JIT2";
     private static final String ACTION_TRIGGER_PRIMITIVES_BOTH =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_BOTH";
+    private static final String ACTION_TRIGGER_STRINGS =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STRINGS";
     private static final String EXTRA_INT_VAL = "intVal";
     private static final String EXTRA_BOOL_VAL = "boolVal";
     private static final String EXTRA_LONG_VAL = "longVal";
+    private static final String EXTRA_STRING_VAL = "stringVal";
 
     @Test
     @RequiresFlagsEnabled(FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES)
@@ -586,6 +591,49 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                             atom.getFirstField() == 1L
                                     && atom.getSecondField() == 123L
                                     && atom.getThirdField() == 456L);
+
+            mUprobeStatsTestRule.assertSelfMetricsReported(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_strings() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        getDevice().executeShellCommand(
+                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
+
+        try (AutoCloseable a =
+                DeviceUtils.withActivity(
+                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+
+            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                    getClass(),
+                    GENERIC_INSTRUMENTATION_V2_STRINGS_CONFIG,
+                    UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+            String command = "am start -n " + TEST_APK_COMPONENT_NAME
+                    + " -e action " + ACTION_TRIGGER_STRINGS
+                    + " -e stringVal hello_uprobestats";
+            getDevice().executeShellCommand(command);
+
+            // We use SetComponentEnabledSettingReported (Atom 1018) here because
+            // TestUprobeStatsAtomReported (Atom 915) only defines integer fields.
+            // SetComponentEnabledSettingReported field 1 (package_name) is a string field,
+            // which allows us to cleanly verify end-to-end String argument extraction
+            // without modifying platform logging schemas.
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                    atom ->
+                            atom.getPackageName().equals("hello_uprobestats"));
 
             mUprobeStatsTestRule.assertSelfMetricsReported(
                     UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,

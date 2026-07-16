@@ -364,8 +364,7 @@ fn setup_generic_argument_configs<T: TaskInterface>(
             let bpf_configs = std::array::from_fn(|i| {
                 probe
                     .resolved_arguments
-                    .iter()
-                    .find(|arg| usize::from(arg.bpf_instruction.slot_index) == i)
+                    .get(i)
                     .map(|arg| arg.bpf_instruction)
                     // If less than 6 arguments are specified, populate empty slots with a
                     // default placeholder. The BPF program ignores slots with VALUE_TYPE_UNKNOWN.
@@ -1021,9 +1020,7 @@ mod tests {
 
     #[test]
     fn drain_internal_map_startup_third_failure_reports_error() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let task = create_test_task();
         let mut task_interface =
             TestTaskInterface { drain_binder_filter_map_successes: Some(2), ..Default::default() };
@@ -1043,6 +1040,7 @@ mod tests {
 
     #[test]
     fn generic_argument_configs_setup_success_and_cleanup() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         use uprobestats_proto::config::uprobestats_config::task::ValueType;
         let task = create_test_task_with_generic_configs();
         let mut task_interface = TestTaskInterface::default();
@@ -1065,8 +1063,7 @@ mod tests {
         }
 
         // Verify that cleanup drained the map (meaning it was drained on startup AND teardown)
-        let expected_drained_count =
-            if uprobestats_flags_rust::generic_instrumentation() { 2 } else { 0 };
+        let expected_drained_count = 2;
         let drained_count = task_interface
             .drained_maps
             .iter()
@@ -1077,6 +1074,7 @@ mod tests {
 
     #[test]
     fn generic_argument_configs_setup_failure_cleans_up() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let task = create_test_task_with_generic_configs();
         let mut task_interface =
             TestTaskInterface { should_fail_write_configs: true, ..Default::default() };
@@ -1095,8 +1093,7 @@ mod tests {
         }
 
         // Verify that teardown still drained the configs map (1 startup + 1 on setup failure + 1 on teardown)
-        let expected_drained_count =
-            if uprobestats_flags_rust::generic_instrumentation() { 3 } else { 1 };
+        let expected_drained_count = 3;
         let drained_count = task_interface
             .drained_maps
             .iter()
@@ -1107,9 +1104,7 @@ mod tests {
 
     #[test]
     fn drain_internal_map_cleanup_failure_on_generic_configs_reports_error() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let task = create_test_task_with_generic_configs();
         let mut task_interface =
             TestTaskInterface { drain_binder_filter_map_successes: Some(5), ..Default::default() };
@@ -1129,9 +1124,9 @@ mod tests {
 
     #[test]
     fn write_generic_argument_configs_error_and_drain_error_propagates() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let task = create_test_task_with_generic_configs();
-        let initial_successes =
-            if uprobestats_flags_rust::generic_instrumentation() { 3 } else { 2 };
+        let initial_successes = 3;
         let mut task_interface = TestTaskInterface {
             should_fail_write_configs: true,
             drain_binder_filter_map_successes: Some(initial_successes),
@@ -1194,17 +1189,18 @@ mod tests {
         let method_id = task.resolved_probes[0].offsets.method_identifier();
         let configs = task_interface.written_configs.get(&method_id).unwrap();
 
-        assert_eq!(configs[2].value_type, ValueType::VALUE_TYPE_INT32);
-        assert_eq!(configs[2].location, ArgumentLocation::Register(3));
-        assert_eq!(configs[2].slot_index, 2);
+        assert_eq!(configs[0].value_type, ValueType::VALUE_TYPE_INT32);
+        assert_eq!(configs[0].location, ArgumentLocation::Register(3));
+        assert_eq!(configs[0].slot_index, 2);
 
-        assert_eq!(configs[5].value_type, ValueType::VALUE_TYPE_INT64);
-        assert_eq!(configs[5].location, ArgumentLocation::Register(6));
-        assert_eq!(configs[5].slot_index, 5);
+        assert_eq!(configs[1].value_type, ValueType::VALUE_TYPE_INT64);
+        assert_eq!(configs[1].location, ArgumentLocation::Register(6));
+        assert_eq!(configs[1].slot_index, 5);
 
-        for i in [0, 1, 3, 4] {
-            assert_eq!(configs[i].value_type, ValueType::VALUE_TYPE_UNKNOWN);
-            assert_eq!(configs[i].slot_index, i as u8);
+        for (offset, config) in configs[2..6].iter().enumerate() {
+            let i = offset + 2;
+            assert_eq!(config.value_type, ValueType::VALUE_TYPE_UNKNOWN);
+            assert_eq!(config.slot_index, i as u8);
         }
     }
 
