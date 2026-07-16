@@ -82,8 +82,12 @@ SEC("uprobe/call_detail")
 int uprobe_call_detail(struct pt_regs* ctx) {
   if (should_filter_probe(ctx)) return 0;
 
-  uint64_t method_id = get_method_identifier(bpf_get_attach_cookie(ctx));
+  uint64_t cookie = bpf_get_attach_cookie(ctx);
+  uint64_t method_id = get_method_identifier(cookie);
   if (method_id == 0) return 0;
+
+  bool is_jit = is_jit_probe(cookie);
+  uint32_t stub_size = is_jit ? getArg64(ctx, 0).val : 0;
 
   struct ArgumentConfigsValue* configs =
       bpf_map_lookup_elem(&argument_configs, &method_id);
@@ -140,7 +144,7 @@ int uprobe_call_detail(struct pt_regs* ctx) {
       err = -EOPNOTSUPP;
 #endif
     } else {
-      int offset = inst.source_offset + getArtStackBias();
+      int offset = inst.source_offset + getArtStackBias() + stub_size;
       void* addr = (char*)PT_REGS_SP(ctx) + offset;
       if (inst.value_type == VALUE_TYPE_INT64) {
         err = bpf_probe_read_user(&val, sizeof(uint64_t), addr);
