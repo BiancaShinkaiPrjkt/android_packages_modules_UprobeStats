@@ -44,6 +44,8 @@ public class InstrumentationTestActivity extends Activity {
             "com.android.uprobestats.testapk.TRIGGER_ARRAYS";
     public static final String ACTION_TRIGGER_STACK_SPILLED =
             "com.android.uprobestats.testapk.TRIGGER_STACK_SPILLED";
+    public static final String ACTION_TRIGGER_STACK_SPILLED_ARRAY =
+            "com.android.uprobestats.testapk.TRIGGER_STACK_SPILLED_ARRAY";
     public static final String EXTRA_INT_VAL = "intVal";
     public static final String EXTRA_BOOL_VAL = "boolVal";
     public static final String EXTRA_LONG_VAL = "longVal";
@@ -172,6 +174,16 @@ public class InstrumentationTestActivity extends Activity {
                                 + stackStr);
                 testStackSpilledArgs(1, 2, 3, 4, 5, 6, 7, stackInt, stackStr);
                 break;
+            case ACTION_TRIGGER_STACK_SPILLED_ARRAY:
+                String arrayHexStr = intent.getStringExtra(EXTRA_ARRAY_VAL);
+                byte[] stackArrayVal =
+                        arrayHexStr != null ? hexStringToByteArray(arrayHexStr) : null;
+                Log.i(
+                        TAG,
+                        "Triggering stack spilled array method with length: "
+                                + (stackArrayVal != null ? stackArrayVal.length : "null"));
+                testStackSpilledArray(1, 2, 3, 4, 5, 6, stackArrayVal);
+                break;
             default:
                 throw new IllegalArgumentException("Unknown action: " + actionToTake);
         }
@@ -213,6 +225,18 @@ public class InstrumentationTestActivity extends Activity {
                         + stackInt
                         + " stackStr="
                         + stackStr);
+    }
+
+    public void testStackSpilledArray(
+            int p1, int p2, int p3, int p4, int p5, int p6, byte[] stackArray) {
+        Log.i(
+                TAG,
+                "testStackSpilledArray called with p1-p6="
+                        + p1
+                        + ".."
+                        + p6
+                        + " stackArray length="
+                        + (stackArray != null ? stackArray.length : "null"));
     }
 
     private static byte[] hexStringToByteArray(String s) {
