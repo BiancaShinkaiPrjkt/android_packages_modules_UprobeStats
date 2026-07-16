@@ -548,4 +548,11 @@ public class UprobeStatsTestRule implements TestRule {
                 unit);
     }
 
+    public boolean isLibbpfEnabled() throws Exception {
+        // We use the presence of Binder.bpf as a proxy to determine if the device
+        // was built with RELEASE_UPROBESTATS_LIBBPF=true. This is a temporary
+        // workaround until all BPFs are migrated and the flag is removed.
+        return getDevice()
+                .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/Binder.bpf");
+    }
 }
