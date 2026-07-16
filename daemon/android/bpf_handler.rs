@@ -120,12 +120,6 @@ static HANDLER_REGISTRY: LazyLock<HandlerRegistry> = LazyLock::new(|| {
             register_handler::<ComponentEnabledSettingHandlerImpl>(&mut map);
         }
     }
-    #[cfg(feature = "art-test")]
-    {
-        use uprobestats_core::bpf_handler::art_test::{AotHandler, JitHandler};
-        register_handler::<JitHandler<AStatsEventWriter>>(&mut map);
-        register_handler::<AotHandler<AStatsEventWriter>>(&mut map);
-    }
     map
 });
 

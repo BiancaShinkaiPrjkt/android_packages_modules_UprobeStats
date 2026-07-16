@@ -62,11 +62,6 @@ apex {
             "KeepAlive.o",
             "NfcTransceive.o",
         ],
-    }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
-        (false, true): [
-            "ArtTest.o",
-        ],
-        (default, default): [],
     }),
 
     libbpf_progs: select(release_flag("RELEASE_UPROBESTATS_LIBBPF"), {
@@ -82,9 +77,6 @@ apex {
             "ProcessManagement.bpf",
         ],
         default: [],
-    }) + select((release_flag("RELEASE_UPROBESTATS_LIBBPF"), product_variable("debuggable")), {
-        (true, true): ["ArtTest.bpf"],
-        (default, default): [],
     }),
 
     native_shared_libs: [

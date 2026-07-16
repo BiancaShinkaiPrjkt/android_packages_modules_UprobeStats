@@ -524,9 +524,6 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         BpfProgram::GenericInstrumentationV2CallDetail => {
             uprobestats_flags_rust::generic_instrumentation()
         }
-        #[cfg(feature = "art-test")]
-        BpfProgram::ArtTestStartActivityAsUser
-        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => true,
     }
 }
 
@@ -554,8 +551,6 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
         BpfMap::GenericInstrumentationV2CallDetailBuf => {
             uprobestats_flags_rust::generic_instrumentation()
         }
-        #[cfg(feature = "art-test")]
-        BpfMap::ArtTestOutputBufAot | BpfMap::ArtTestOutputBufJit => true,
     }
 }
 

@@ -7,9 +7,6 @@
             "name": "uprobestats-test"
         },
         {
-            "name": "uprobestats-art-test"
-        },
-        {
             "name": "uprobestats-core-test"
         },
         {
@@ -36,9 +33,6 @@
         },
         {
             "name": "uprobestats-test"
-        },
-        {
-            "name": "uprobestats-art-test"
         },
         {
             "name": "uprobestats-core-test"

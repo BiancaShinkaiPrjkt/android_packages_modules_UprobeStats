@@ -18,9 +18,6 @@ use std::{
 
 /// a11y handler
 pub mod accessibility;
-/// A module only for testing JIT integration.
-#[cfg(feature = "art-test")]
-pub mod art_test;
 /// Binder transaction handlers
 pub mod binder_transaction;
 /// Bitmap allocation handlers
@@ -184,8 +181,8 @@ mod tests {
 
     // SAFETY: This is a test, only a test.
     unsafe impl<'a> Handler for TestHandler<'a> {
-        const MAP: BpfMap = BpfMap::ArtTestOutputBufJit;
-        const PROG: Option<BpfProgram> = Some(BpfProgram::ArtTestStartActivityAsUser);
+        const MAP: BpfMap = BpfMap::GenericInstrumentationCallDetailBuf;
+        const PROG: Option<BpfProgram> = Some(BpfProgram::GenericInstrumentationCallDetail);
         type T = i32;
 
         fn on_item(&mut self, _task: &ResolvedTask, data: &Self::T) -> Result<()> {
@@ -266,7 +263,7 @@ mod tests {
                 total_events,
                 task_id,
             } => {
-                assert_eq!(*bpf_map, BpfMap::ArtTestOutputBufJit);
+                assert_eq!(*bpf_map, BpfMap::GenericInstrumentationCallDetailBuf);
                 assert_eq!(*duration_millis, 10000);
                 assert_eq!(*total_events, 3);
                 assert_eq!(*task_id, 123);
@@ -306,8 +303,8 @@ mod tests {
         assert!(items_received.is_empty());
         let err = result.unwrap_err();
         let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
-        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::GenericInstrumentationCallDetail));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::GenericInstrumentationCallDetailBuf));
         assert!(matches!(u_err.kind, UprobeStatsErrorKind::BpfRingBufferPollFailed(_)));
     }
 
@@ -340,8 +337,8 @@ mod tests {
         assert!(items_received.is_empty());
         let err = result.unwrap_err();
         let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
-        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::GenericInstrumentationCallDetail));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::GenericInstrumentationCallDetailBuf));
         match u_err.kind {
             UprobeStatsErrorKind::BpfProgramError(point) => assert_eq!(point, 42),
             _ => panic!("Expected BpfProgramError"),
@@ -377,8 +374,8 @@ mod tests {
         assert!(items_received.is_empty());
         let err = result.unwrap_err();
         let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
-        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::GenericInstrumentationCallDetail));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::GenericInstrumentationCallDetailBuf));
         match u_err.kind {
             UprobeStatsErrorKind::BpfDataInvalid(point) => assert_eq!(point, 99),
             _ => panic!("Expected BpfDataInvalid"),
@@ -414,8 +411,8 @@ mod tests {
         assert!(items_received.is_empty());
         let err = result.unwrap_err();
         let u_err = err.downcast::<UprobeStatsError>().expect("Expected UprobeStatsError");
-        assert_eq!(u_err.bpf_program, Some(BpfProgram::ArtTestStartActivityAsUser));
-        assert_eq!(u_err.bpf_map, Some(BpfMap::ArtTestOutputBufJit));
+        assert_eq!(u_err.bpf_program, Some(BpfProgram::GenericInstrumentationCallDetail));
+        assert_eq!(u_err.bpf_map, Some(BpfMap::GenericInstrumentationCallDetailBuf));
         assert!(matches!(u_err.kind, UprobeStatsErrorKind::GenericError(_)));
     }
 }
