@@ -478,6 +478,9 @@ impl AtomWriter<UnstructuredAtom> for AStatsEventWriter {
                 Value::Int64Vec(value) => {
                     event.write_int64_slice(&value);
                 }
+                Value::Bytes(value) => {
+                    event.write_byte_array(&value);
+                }
             }
             for annotation in annotations {
                 match annotation {

@@ -99,6 +99,18 @@ pub fn captured_bytes_as_string(cb: &CapturedBytes) -> Result<String> {
     Ok(java_string_bytes_as_string(&jsb)?.into_owned())
 }
 
+/// Extracts raw bytes from a `CapturedBytes` struct (populated by generic instrumentation V2 in BPF) into a Vec<u8>.
+pub fn captured_bytes_as_vec(cb: &CapturedBytes) -> Result<Vec<u8>> {
+    if cb.variant != 2 {
+        anyhow::bail!("CapturedBytes is not a Java Array (variant = {})", cb.variant);
+    }
+    let len = cb.length_bytes as usize;
+    if len > cb.data.len() {
+        anyhow::bail!("Invalid length in CapturedBytes: {} > {}", len, cb.data.len());
+    }
+    Ok(cb.data[..len].as_bytes().to_vec())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
