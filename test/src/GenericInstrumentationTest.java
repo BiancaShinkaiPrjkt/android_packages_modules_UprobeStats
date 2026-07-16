@@ -56,6 +56,10 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             "generic_instrumentation_v2_strings.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_ARRAYS_CONFIG =
             "generic_instrumentation_v2_arrays.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_STACK_ARGS_CONFIG =
+            "generic_instrumentation_v2_stack_args.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_ATMS_CONFIG =
+            "generic_instrumentation_v2_atms.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -81,6 +85,8 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             TEST_APK_PACKAGE_NAME + ".TRIGGER_STRINGS";
     private static final String ACTION_TRIGGER_ARRAYS =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_ARRAYS";
+    private static final String ACTION_TRIGGER_STACK_SPILLED =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STACK_SPILLED";
     private static final String EXTRA_INT_VAL = "intVal";
     private static final String EXTRA_BOOL_VAL = "boolVal";
     private static final String EXTRA_LONG_VAL = "longVal";
@@ -498,6 +504,74 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
                     bpfMapPath,
                     atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
         }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_stackSpilledArgs() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        getDevice().executeShellCommand(
+                "pm compile -m speed -f " + TEST_APK_PACKAGE_NAME);
+
+        try (AutoCloseable a =
+                DeviceUtils.withActivity(
+                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+
+            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                    getClass(),
+                    GENERIC_INSTRUMENTATION_V2_STACK_ARGS_CONFIG,
+                    UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+            String command = "am start -n " + TEST_APK_COMPONENT_NAME
+                    + " -e action " + ACTION_TRIGGER_STACK_SPILLED
+                    + " --ei intVal 999 -e stringVal stack_hello";
+            getDevice().executeShellCommand(command);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                    atom ->
+                            atom.getPackageName().equals("stack_hello")
+                                    && atom.getNewState() == 999);
+
+            mUprobeStatsTestRule.assertSelfMetricsReported(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void framework_genericInstrumentation_v2_startActivityAsUser_jit() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                GENERIC_INSTRUMENTATION_V2_ATMS_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+        getDevice().executeShellCommand(
+                "am start -n com.android.uprobestats.disruptive/.TestActivity");
+
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                atom ->
+                        atom.getPackageName().equals("com.android.shell")
+                                || atom.getPackageName().equals("com.android.commands.am"));
+
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                atom -> assertThat(atom.getEventsCount()).isGreaterThan(0L));
     }
 
     private boolean isLibbpfEnabled() throws Exception {

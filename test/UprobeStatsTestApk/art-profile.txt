@@ -1,2 +1,3 @@
 Lcom/android/uprobestats/testapk/InstrumentationTestActivity;
 HSPLcom/android/uprobestats/testapk/InstrumentationTestActivity;->testPrimitiveArgsAot(IZJ)V
+HSPLcom/android/uprobestats/testapk/InstrumentationTestActivity;->testStackSpilledArgs(IIIIIIIILjava/lang/String;)V

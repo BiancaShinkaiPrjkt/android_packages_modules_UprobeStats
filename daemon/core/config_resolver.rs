@@ -669,6 +669,57 @@ fn validate_argument_config(
     ))
 }
 
+fn art_parameter_stack_slot_size(param_type: &str) -> usize {
+    match param_type {
+        "long" | "double" => 8,
+        _ => 4,
+    }
+}
+
+fn resolve_art_argument_location(
+    arch: Arch,
+    fully_qualified_parameters: &[String],
+    parameter_index: usize,
+) -> Result<ArgumentLocation> {
+    ensure!(
+        parameter_index < fully_qualified_parameters.len(),
+        "parameter_index {} exceeds fully_qualified_parameters length {}",
+        parameter_index,
+        fully_qualified_parameters.len()
+    );
+
+    // TODO(b/530240655): This calculation unconditionally assumes an instance method (`+ 2` for
+    // `ArtMethod*` and `this`). For static methods, parameter register/stack positions start at
+    // `+ 1` (`X1`/`RSI`) and cumulative_bytes bias begins at 8 instead of 12. Once `is_static` is passed
+    // down from the protobuf configuration (`ProbeConfig`), dynamically compute `position = parameter_index
+    // + (if is_static { 1 } else { 2 })` and adjust `cumulative_bytes` starting bias.
+    let position = parameter_index + 2; // X0/RDI = ArtMethod*, X1/RSI = this
+    let max_registers = match arch {
+        Arch::Arm64 => 8,
+        Arch::X86_64 => 6,
+    };
+
+    if position < max_registers {
+        Ok(ArgumentLocation::Register(position.try_into().expect("Register index must fit in u8")))
+    } else {
+        // On both ARM64 and x86_64 ART Quick ABI, OatQuickMethodHeader reserves stack slots for
+        // parameters right above the 8-byte return address ([SP + 8] / [RSP + 8]). Because
+        // cumulative_bytes starts at 8 (ArtMethod*) + 4 (this) = 12, the initial 8 bytes of
+        // cumulative_bytes exactly account for the 8-byte return address pushed on method entry /
+        // CALL, and subsequent parameter byte sizes cleanly map to [SP/RSP + cumulative_bytes].
+        let cumulative_bytes: usize = 8 /* ArtMethod* */ + 4 /* this */
+            + fully_qualified_parameters
+                .iter()
+                .take(parameter_index)
+                .map(|param_type| art_parameter_stack_slot_size(param_type))
+                .sum::<usize>();
+
+        Ok(ArgumentLocation::StackOffset(
+            cumulative_bytes.try_into().expect("Method stack offset must fit in u16"),
+        ))
+    }
+}
+
 fn resolve_instrumentation_config(
     instrumentation_config: &InstrumentationConfig,
     method_descriptor: &MethodDescriptor,
@@ -724,40 +775,11 @@ fn resolve_instrumentation_config(
                 primitive_slot_count += 1;
             }
 
-            // TODO(b/530240655): This calculation unconditionally assumes an instance method (`+ 2` for
-            // `ArtMethod*` and `this`). For static methods, parameter register/stack positions start at
-            // `+ 1` (`X1`/`RSI`) and cumulative_bytes bias begins at 8 instead of 12. Once `is_static` is passed
-            // down from the protobuf configuration (`ProbeConfig`), dynamically compute `position = parameter_index
-            // + (if is_static { 1 } else { 2 })` and adjust `cumulative_bytes` starting bias.
-            let position = delivery.parameter_index + 2; // X0 = ArtMethod, X1 = this
-            let location = match arch {
-                Arch::Arm64 => {
-                    if position < 8 {
-                        ArgumentLocation::Register(
-                            position.try_into().expect("Register index must fit in u8"),
-                        )
-                    } else {
-                        ArgumentLocation::StackOffset(
-                            ((position - 8) * 8)
-                                .try_into()
-                                .expect("Method stack offset must fit in u16"),
-                        )
-                    }
-                }
-                Arch::X86_64 => {
-                    if position < 6 {
-                        ArgumentLocation::Register(
-                            position.try_into().expect("Register index must fit in u8"),
-                        )
-                    } else {
-                        ArgumentLocation::StackOffset(
-                            ((position - 6) * 8)
-                                .try_into()
-                                .expect("Method stack offset must fit in u16"),
-                        )
-                    }
-                }
-            };
+            let location = resolve_art_argument_location(
+                arch,
+                &method_descriptor.fully_qualified_parameters,
+                delivery.parameter_index,
+            )?;
 
             Ok(ResolvedArgumentConfig {
                 delivery,
@@ -1551,10 +1573,54 @@ mod tests {
 
         let arch = get_current_arch().unwrap();
         let expected_location = match arch {
-            Arch::Arm64 => ArgumentLocation::StackOffset(16),
-            Arch::X86_64 => ArgumentLocation::StackOffset(32),
+            Arch::Arm64 => ArgumentLocation::StackOffset(44),
+            Arch::X86_64 => ArgumentLocation::StackOffset(44),
         };
         assert_eq!(arg.bpf_instruction.location, expected_location);
+    }
+
+    #[test]
+    fn resolves_stack_arguments_with_mixed_long_and_int_signature() {
+        let arch = Arch::Arm64;
+        let params = vec![
+            "int".to_string(),
+            "long".to_string(), // 8 bytes
+            "int".to_string(),
+            "long".to_string(), // 8 bytes
+            "int".to_string(),
+            "int".to_string(),
+            "int".to_string(), // 7th parameter (index 6)
+        ];
+        let location = resolve_art_argument_location(arch, &params, 6).unwrap();
+        assert_eq!(location, ArgumentLocation::StackOffset(44));
+    }
+
+    #[test]
+    fn resolves_stack_arguments_on_x86_64() {
+        let arch = Arch::X86_64;
+        let params = vec![
+            "int".to_string(),  // index 0 -> reg 2 (RDX)
+            "long".to_string(), // index 1 -> reg 3 (RCX)
+            "int".to_string(),  // index 2 -> reg 4 (R8)
+            "long".to_string(), // index 3 -> reg 5 (R9)
+            "int".to_string(),  // index 4 -> 1st stack arg (StackOffset 28)
+            "int".to_string(),  // index 5 -> 2nd stack arg (StackOffset 32)
+            "long".to_string(), // index 6 -> 3rd stack arg (StackOffset 36)
+            "int".to_string(),  // index 7 -> 4th stack arg (StackOffset 44)
+            "int".to_string(),  // index 8 -> 5th stack arg (StackOffset 48)
+        ];
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, 4).unwrap(),
+            ArgumentLocation::StackOffset(36)
+        );
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, 7).unwrap(),
+            ArgumentLocation::StackOffset(52)
+        );
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, 8).unwrap(),
+            ArgumentLocation::StackOffset(56)
+        );
     }
 
     #[test]

@@ -160,7 +160,6 @@ int uprobe_call_detail(struct pt_regs* ctx) {
     }
 
     if (inst.value_type == VALUE_TYPE_STRING || inst.value_type == VALUE_TYPE_ARRAY) {
-      val = val & 0xFFFFFFFF;
       if (inst.slot_index < MAX_BYTES_SLOTS) {
         if (inst.value_type == VALUE_TYPE_STRING) {
           struct JavaStringBytes tmp_str;

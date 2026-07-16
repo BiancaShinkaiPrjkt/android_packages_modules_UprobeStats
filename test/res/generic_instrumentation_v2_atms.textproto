@@ -1,0 +1,42 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+  probe_configs {
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_call_detail"
+    fully_qualified_class_name: "com.android.server.wm.ActivityTaskManagerService"
+    method_name: "startActivityAsUser"
+    fully_qualified_parameters: [
+      "android.app.IApplicationThread",
+      "java.lang.String",
+      "java.lang.String",
+      "android.content.Intent",
+      "java.lang.String",
+      "android.os.IBinder",
+      "java.lang.String",
+      "int",
+      "int",
+      "android.app.ProfilerInfo",
+      "android.os.Bundle",
+      "int",
+      "boolean"
+    ]
+  }
+  bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
+  target_process_name: "system_server"
+  duration_seconds: 5
+  instrumentation_config {
+    argument_configs {
+      parameter_index: 1 # String callingPackage
+      atom_field_index: 1 # package_name string field of atom 1018
+      java_object_config {
+        value_type: VALUE_TYPE_STRING
+      }
+    }
+    delivery_config {
+      statsd_config {
+        atom_id: 1018 # SetComponentEnabledSettingReported
+      }
+    }
+  }
+}
