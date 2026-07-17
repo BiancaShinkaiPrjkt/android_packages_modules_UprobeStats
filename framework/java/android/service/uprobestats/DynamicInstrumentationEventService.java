@@ -77,6 +77,8 @@ public abstract class DynamicInstrumentationEventService extends Service {
                                 case Value.stringValue ->
                                         bundle.putString(key, value.getStringValue());
                                 case Value.intValue -> bundle.putInt(key, value.getIntValue());
+                                case Value.longValue -> bundle.putLong(key, value.getLongValue());
+                                case Value.boolValue -> bundle.putBoolean(key, value.getBoolValue());
                                 default -> throw new IllegalStateException("tag=" + value.getTag());
                             }
                         }

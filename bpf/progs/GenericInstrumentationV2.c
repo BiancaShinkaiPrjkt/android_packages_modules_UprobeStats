@@ -96,6 +96,8 @@ int uprobe_call_detail(struct pt_regs* ctx) {
   if (output == NULL) return 1;
 
   output->pc = PT_REGS_IP(ctx);
+  // TODO(b/534332656): Populate `output->method_id = method_id;` (obtained via
+  // `get_method_identifier(bpf_get_attach_cookie(ctx))`) inside `struct GenericCallResult` here.
   output->error_code = 0;
   output->error_context = 0;
   output->calling_uid = -1;

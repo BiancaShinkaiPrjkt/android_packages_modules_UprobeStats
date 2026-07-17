@@ -345,6 +345,8 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     private static final String RESOLVE_PROCESS_CUSTOM_CONFIG = "resolve_process_custom.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG =
             "generic_instrumentation_primitive_args.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG =
+            "generic_instrumentation_v2_primitive_args.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -546,6 +548,50 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
                 UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
                 new ExpectedValues(123, true, 456L));
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_primitiveArgs() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        getDevice().executeShellCommand(
+                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
+
+        try (AutoCloseable a =
+                DeviceUtils.withActivity(
+                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+
+            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                    getClass(),
+                    GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG,
+                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+            String command = "am start -n " + TEST_APK_COMPONENT_NAME
+                    + " -e action " + ACTION_TRIGGER_PRIMITIVES
+                    + " --ei intVal 123 --ez boolVal true --el longVal 456";
+            getDevice().executeShellCommand(command);
+
+            // Verify with V2 non-sequential mapping:
+            // parameter 0 (int 123) -> field 2
+            // parameter 1 (bool true) -> field 1
+            // parameter 2 (long 456) -> field 3
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 1L
+                                    && atom.getSecondField() == 123L
+                                    && atom.getThirdField() == 456L);
+
+            mUprobeStatsTestRule.assertSelfMetricsReported(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
+        }
     }
 
     @Test
