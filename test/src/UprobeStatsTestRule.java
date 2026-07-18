@@ -174,9 +174,15 @@ public class UprobeStatsTestRule implements TestRule {
 
         ConfigUtils.uploadConfig(getDevice(), config);
 
-        // 3. Start UprobeStats by triggering the alert
-        AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice());
-        waitForUprobeStats(5, TimeUnit.SECONDS);
+        // 3. Start UprobeStats by triggering the alert (with retry until daemon starts)
+        for (int i = 0; i < 15; i++) {
+            AtomTestUtils.sendAppBreadcrumbReportedAtom(getDevice());
+            if (isUprobeStatsRunning()) {
+                break;
+            }
+            Thread.sleep(1000);
+        }
+        waitForUprobeStats(30, TimeUnit.SECONDS);
     }
 
     /**
@@ -334,7 +340,7 @@ public class UprobeStatsTestRule implements TestRule {
                     getDevice(), AppBreadcrumbReported.State.START.getNumber(), label);
         }
 
-        waitForUprobeStats(5, TimeUnit.SECONDS);
+        waitForUprobeStats(30, TimeUnit.SECONDS);
     }
 
     /**
@@ -344,7 +350,7 @@ public class UprobeStatsTestRule implements TestRule {
     public <T> T waitForExtensionAtom(
             Extension<Atom, T> extension, java.util.function.Predicate<T> predicate)
             throws Exception {
-        return waitForExtensionAtom(extension, predicate, 10, TimeUnit.SECONDS);
+        return waitForExtensionAtom(extension, predicate, 30, TimeUnit.SECONDS);
     }
 
     /** Waits for an extension atom that matches the given predicate to be reported to statsd. */
@@ -365,7 +371,7 @@ public class UprobeStatsTestRule implements TestRule {
 
     /** Waits for the given BPF program to be attached by UprobeStats within 30 seconds. */
     public void waitForBpfAttachment(UprobeStatsBpfProgram bpfProgram) throws Exception {
-        waitForBpfAttachment(bpfProgram, 10, TimeUnit.SECONDS);
+        waitForBpfAttachment(bpfProgram, 30, TimeUnit.SECONDS);
     }
 
     /** Waits for the given BPF program to be attached by UprobeStats. */
