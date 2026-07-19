@@ -225,6 +225,7 @@ struct CapturedBytes {
 
 struct GenericCallResult {
   unsigned long pc;
+  uint64_t method_id;                     // Unique method identifier (cookie)
   int32_t error_code;                     // 0 on success, < 0 on failure
   uint32_t error_context;                 // e.g., (slot_index << 16) | depth_index
   int32_t calling_uid;                    // Resolved calling UID (defaults to INVALID_UID)

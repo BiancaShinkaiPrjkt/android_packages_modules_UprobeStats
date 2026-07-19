@@ -470,6 +470,7 @@ mod test {
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 0,
@@ -602,6 +603,7 @@ mod test {
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
@@ -708,6 +710,7 @@ mod test {
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
@@ -830,6 +833,7 @@ mod test {
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
