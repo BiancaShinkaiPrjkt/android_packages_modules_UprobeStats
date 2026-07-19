@@ -211,10 +211,10 @@ mod test {
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters,
                 resolved_arguments: Vec::new(),
+                generic_delivery_config: None,
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: None,
         };
         (handler, task)
     }

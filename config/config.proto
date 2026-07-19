@@ -48,6 +48,7 @@ message UprobestatsConfig {
       // the targeted method is a static or instance method so the userspace
       // config resolver can properly adjust argument register (X1 vs X2) and
       // stack slot offsets.
+      optional InstrumentationConfig instrumentation_config = 9;
     }
 
     repeated ProbeConfig probe_configs = 1;
@@ -96,11 +97,6 @@ message UprobestatsConfig {
     optional TargetProcessSelection target_process_selection = 6;
 
     optional int64 task_id = 7;
-
-    // TODO(b/534332656): Move the entirety of `InstrumentationConfig` (`delivery_config` and `argument_configs`)
-    // directly to `ResolvedProbe` (or into a unified `ResolvedInstrumentationConfig` on `ResolvedProbe`),
-    // completely removing `generic_delivery_config` from `ResolvedTask`.
-    optional InstrumentationConfig instrumentation_config = 8;
 
     // Config for instrumenting binder transactions, specific to particular
     // bpf program and map output.

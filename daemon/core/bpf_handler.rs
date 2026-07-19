@@ -222,7 +222,6 @@ mod tests {
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
             resolved_probes: vec![],
-            generic_delivery_config: None,
         }
     }
 
