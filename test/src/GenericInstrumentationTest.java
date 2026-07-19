@@ -67,6 +67,8 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             "generic_instrumentation_v2_stack_array.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_ATMS_CONFIG =
             "generic_instrumentation_v2_atms.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_MULTI_PROBE_CONFIG =
+            "generic_instrumentation_v2_multi_probe.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -255,6 +257,68 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
                         atom.getFirstField() == 1L
                                 && atom.getSecondField() == 123L
                                 && atom.getThirdField() == 456L);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_multiProbe_aot() throws Exception {
+        runV2MultiProbeTest(/* aot= */ true);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_multiProbe_jit() throws Exception {
+        runV2MultiProbeTest(/* aot= */ false);
+    }
+
+    private void runV2MultiProbeTest(boolean aot) throws Exception {
+        prepareCompilationMode(aot);
+
+        try (AutoCloseable a =
+                DeviceUtils.withActivity(
+                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+
+            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                    getClass(),
+                    GENERIC_INSTRUMENTATION_V2_MULTI_PROBE_CONFIG,
+                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER,
+                    UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+
+            mUprobeStatsTestRule.waitForBpfAttachment(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+            String cmdPrimitive =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + ACTION_TRIGGER_PRIMITIVES
+                            + " --ei intVal 123 --ez boolVal true --el longVal 456";
+            getDevice().executeShellCommand(cmdPrimitive);
+
+            String cmdString =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + ACTION_TRIGGER_STRINGS
+                            + " -e stringVal hello_multi_probe";
+            getDevice().executeShellCommand(cmdString);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                    atom ->
+                            atom.getFirstField() == 1L
+                                    && atom.getSecondField() == 123L
+                                    && atom.getThirdField() == 456L);
+
+            mUprobeStatsTestRule.waitForExtensionAtom(
+                    UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                    atom -> atom.getPackageName().equals("hello_multi_probe"));
+
+            mUprobeStatsTestRule.assertSelfMetricsReported(
+                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                    atom -> assertThat(atom.getEventsCount()).isEqualTo(2L));
+        }
     }
 
     @Test
