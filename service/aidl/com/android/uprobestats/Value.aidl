@@ -25,5 +25,4 @@ union Value {
     int intValue;
     long longValue;
     boolean boolValue;
-    byte[] bytesValue;
 }

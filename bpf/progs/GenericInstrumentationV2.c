@@ -124,6 +124,11 @@ int uprobe_call_detail(struct pt_regs* ctx) {
       continue;
     }
 
+    if (inst.value_type == VALUE_TYPE_ARRAY) {
+      // Reference types skipped in Step 1 (Primitives Only)
+      continue;
+    }
+
     uint64_t val = 0;
     int err = 0;
     if (!inst.on_stack) {
@@ -159,51 +164,35 @@ int uprobe_call_detail(struct pt_regs* ctx) {
       break;
     }
 
-    if (inst.value_type == VALUE_TYPE_STRING || inst.value_type == VALUE_TYPE_ARRAY) {
+    if (inst.value_type == VALUE_TYPE_STRING) {
       val = val & 0xFFFFFFFF;
+      struct JavaStringBytes tmp_str;
+      tmp_str.encoding = 0;
+      tmp_str.length_bytes = 0;
+      tmp_str.original_char_count = 0;
+      #pragma unroll
+      for (int j = 0; j < MAX_STRING_LENGTH; ++j) {
+        tmp_str.data[j] = 0;
+      }
+
+      int read_bytes = readJavaStringAsBytes((void*)val, MAX_STRING_LENGTH, &tmp_str);
+      if (read_bytes < 0) {
+        output->error_code = read_bytes;
+        output->error_context = (inst.slot_index << 16) | i;
+        break;
+      }
+
       if (inst.slot_index < MAX_BYTES_SLOTS) {
-        if (inst.value_type == VALUE_TYPE_STRING) {
-          struct JavaStringBytes tmp_str;
-          tmp_str.encoding = 0;
-          tmp_str.length_bytes = 0;
-          tmp_str.original_char_count = 0;
-          #pragma unroll
-          for (int j = 0; j < MAX_STRING_LENGTH; ++j) {
-            tmp_str.data[j] = 0;
-          }
-
-          int read_bytes = readJavaStringAsBytes((void*)val, MAX_STRING_LENGTH, &tmp_str);
-          if (read_bytes < 0) {
-            output->error_code = read_bytes;
-            output->error_context = (inst.slot_index << 16) | i;
-            break;
-          }
-
-          output->bytes_slots[inst.slot_index].variant = 1; // 1 = Java String
-          output->bytes_slots[inst.slot_index].encoding = tmp_str.encoding;
-          output->bytes_slots[inst.slot_index].length_bytes = tmp_str.length_bytes;
-          output->bytes_slots[inst.slot_index].element_count = tmp_str.original_char_count;
-          err = bpf_probe_read_kernel(
-            output->bytes_slots[inst.slot_index].data, MAX_STRING_LENGTH, tmp_str.data);
-          if (err < 0) {
-            output->error_code = err;
-            output->error_context = (inst.slot_index << 16) | i;
-            break;
-          }
-        } else {
-          // VALUE_TYPE_ARRAY
-          output->bytes_slots[inst.slot_index].variant = 2; // 2 = Java Array (byte[])
-          output->bytes_slots[inst.slot_index].encoding = 0;
-          uint32_t read_len = 0;
-          int read_ret = readByteArray(
-            (void*)val, output->bytes_slots[inst.slot_index].data, MAX_STRING_LENGTH, &read_len);
-          if (read_ret < 0) {
-            output->error_code = read_ret;
-            output->error_context = (inst.slot_index << 16) | i;
-            break;
-          }
-          output->bytes_slots[inst.slot_index].length_bytes = read_len;
-          output->bytes_slots[inst.slot_index].element_count = read_len;
+        output->bytes_slots[inst.slot_index].variant = 1; // 1 = Java String
+        output->bytes_slots[inst.slot_index].encoding = tmp_str.encoding;
+        output->bytes_slots[inst.slot_index].length_bytes = tmp_str.length_bytes;
+        output->bytes_slots[inst.slot_index].element_count = tmp_str.original_char_count;
+        err = bpf_probe_read_kernel(
+          output->bytes_slots[inst.slot_index].data, MAX_STRING_LENGTH, tmp_str.data);
+        if (err < 0) {
+          output->error_code = err;
+          output->error_context = (inst.slot_index << 16) | i;
+          break;
         }
       } else {
         output->error_code = -EINVAL;

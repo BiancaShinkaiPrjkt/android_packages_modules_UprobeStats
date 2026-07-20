@@ -48,7 +48,6 @@ pub enum Value {
     String(String),
     Int32Vec(Vec<i32>),
     Int64Vec(Vec<i64>),
-    Bytes(Vec<u8>),
 }
 
 /// An annotation on a field.
