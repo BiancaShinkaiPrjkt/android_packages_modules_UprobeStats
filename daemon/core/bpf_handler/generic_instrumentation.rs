@@ -8,11 +8,10 @@ use crate::{
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
-    string::captured_bytes_as_string,
 };
 use anyhow::{Result, anyhow, bail};
 use log::{debug, error, trace};
-use uprobestats_bpf_structs::{CallResult, CallTimestamp, CapturedBytes, GenericCallResult};
+use uprobestats_bpf_structs::{CallResult, CallTimestamp, GenericCallResult};
 use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::{
     Event::Event, Value::Value as AidlValue,
 };
@@ -156,25 +155,61 @@ where
         let has_event_service = delivery_config.event_service_config.as_ref().is_some();
 
         for mapping in sorted_mappings {
-            let value_type = mapping.bpf_instruction.value_type;
             let slot = mapping.bpf_instruction.slot_index as usize;
+            let raw_value = *data
+                .primitive_slots
+                .get(slot)
+                .ok_or_else(|| anyhow!("Invalid slot index: {}", slot))?;
 
-            let (statsd_val, aidl_val) = if value_type == ValueType::VALUE_TYPE_STRING {
-                extract_string_argument_value(slot, &data.bytes_slots)?
-            } else {
-                extract_primitive_argument_value(value_type, slot, &data.primitive_slots)?
-            };
-
-            if has_statsd {
-                if let Some(target_index) = mapping.delivery.atom_field_index {
-                    while statsd_fields.len() < (target_index as usize - 1) {
-                        statsd_fields.push(Field::new(Value::Int32(0)));
+            if has_statsd && mapping.delivery.atom_field_index.is_some() {
+                let statsd_val = match mapping.bpf_instruction.value_type {
+                    ValueType::VALUE_TYPE_BOOL => Value::Bool(raw_value != 0),
+                    ValueType::VALUE_TYPE_INT32
+                    | ValueType::VALUE_TYPE_BYTE
+                    | ValueType::VALUE_TYPE_SHORT
+                    | ValueType::VALUE_TYPE_CHAR => Value::Int32(
+                        raw_value
+                            .try_into()
+                            .expect("raw_value for Int32 mapping does not fit in i32"),
+                    ),
+                    ValueType::VALUE_TYPE_INT64 => Value::Int64(
+                        raw_value
+                            .try_into()
+                            .expect("raw_value for Int64 mapping does not fit in i64"),
+                    ),
+                    _ => {
+                        bail!(
+                            "Unsupported value type in mapping: {:?}",
+                            mapping.bpf_instruction.value_type
+                        );
                     }
-                    statsd_fields.push(Field::new(statsd_val));
-                }
+                };
+                statsd_fields.push(Field::new(statsd_val));
             }
 
             if has_event_service {
+                let aidl_val = match mapping.bpf_instruction.value_type {
+                    ValueType::VALUE_TYPE_BOOL => AidlValue::BoolValue(raw_value != 0),
+                    ValueType::VALUE_TYPE_INT32
+                    | ValueType::VALUE_TYPE_BYTE
+                    | ValueType::VALUE_TYPE_SHORT
+                    | ValueType::VALUE_TYPE_CHAR => AidlValue::IntValue(
+                        raw_value
+                            .try_into()
+                            .expect("raw_value for Int32 mapping does not fit in i32"),
+                    ),
+                    ValueType::VALUE_TYPE_INT64 => AidlValue::LongValue(
+                        raw_value
+                            .try_into()
+                            .expect("raw_value for Int64 mapping does not fit in i64"),
+                    ),
+                    _ => {
+                        bail!(
+                            "Unsupported value type in mapping: {:?}",
+                            mapping.bpf_instruction.value_type
+                        );
+                    }
+                };
                 event_service_args.push(GenericMethodArgumentV1 {
                     position: mapping.delivery.parameter_index as i32,
                     value: aidl_val,
@@ -213,57 +248,6 @@ where
 
         Ok(())
     }
-}
-
-fn extract_string_argument_value(
-    slot: usize,
-    bytes_slots: &[CapturedBytes],
-) -> Result<(Value, AidlValue)> {
-    let bytes = bytes_slots
-        .get(slot)
-        .ok_or_else(|| anyhow!("Invalid bytes slot index in mapping: {}", slot))?;
-    let s = captured_bytes_as_string(bytes)?;
-    Ok((Value::String(s.clone()), AidlValue::StringValue(s)))
-}
-
-fn extract_primitive_argument_value(
-    value_type: ValueType,
-    slot: usize,
-    primitive_slots: &[u64],
-) -> Result<(Value, AidlValue)> {
-    let raw_value =
-        *primitive_slots.get(slot).ok_or_else(|| anyhow!("Invalid slot index: {}", slot))?;
-    let statsd_val = match value_type {
-        ValueType::VALUE_TYPE_BOOL => Value::Bool(raw_value != 0),
-        ValueType::VALUE_TYPE_INT32
-        | ValueType::VALUE_TYPE_BYTE
-        | ValueType::VALUE_TYPE_SHORT
-        | ValueType::VALUE_TYPE_CHAR => Value::Int32(
-            raw_value.try_into().expect("raw_value for Int32 mapping does not fit in i32"),
-        ),
-        ValueType::VALUE_TYPE_INT64 => Value::Int64(
-            raw_value.try_into().expect("raw_value for Int64 mapping does not fit in i64"),
-        ),
-        _ => {
-            bail!("Unsupported value type in mapping: {:?}", value_type);
-        }
-    };
-    let aidl_val = match value_type {
-        ValueType::VALUE_TYPE_BOOL => AidlValue::BoolValue(raw_value != 0),
-        ValueType::VALUE_TYPE_INT32
-        | ValueType::VALUE_TYPE_BYTE
-        | ValueType::VALUE_TYPE_SHORT
-        | ValueType::VALUE_TYPE_CHAR => AidlValue::IntValue(
-            raw_value.try_into().expect("raw_value for Int32 mapping does not fit in i32"),
-        ),
-        ValueType::VALUE_TYPE_INT64 => AidlValue::LongValue(
-            raw_value.try_into().expect("raw_value for Int64 mapping does not fit in i64"),
-        ),
-        _ => {
-            bail!("Unsupported value type in mapping: {:?}", value_type);
-        }
-    };
-    Ok((statsd_val, aidl_val))
 }
 
 #[cfg(test)]
@@ -601,123 +585,6 @@ mod test {
         };
         data.primitive_slots[0] = 100;
         data.primitive_slots[1] = 200;
-
-        handler.on_item(&task, &data)?;
-
-        assert_eq!(handler.atom_writer.written.len(), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn generic_handler_routes_string_to_bridge_service() -> Result<()> {
-        use crate::bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId;
-        use crate::config_resolver::{
-            ExecutableMethodFileOffsets, MethodDescriptor, ResolvedArgumentConfig,
-            ResolvedInstruction,
-        };
-        use uprobestats_bpf_structs::CapturedBytes;
-        use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Value::Value as AidlValue;
-        use uprobestats_proto::config::uprobestats_config::task::{
-            DeliveryConfig, EventServiceConfig, ValueType,
-        };
-
-        let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
-        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
-
-        mock_bridge
-            .expect_enqueueEvent()
-            .withf(move |event, flush| {
-                if !*flush {
-                    return false;
-                }
-                if event.uid != 1000 {
-                    return false;
-                }
-                if event.payloadId != DynamicInstrumentationPayloadId::GenericMethodCallV1 as i32 {
-                    return false;
-                }
-                if event.payload.len() != 4 {
-                    return false;
-                }
-
-                let check_str = |entry: &uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry, key: &str, val: &str| {
-                    entry.key == key && matches!(&entry.value, AidlValue::StringValue(s) if s == val)
-                };
-                let check_int = |entry: &uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry, key: &str, val: i32| {
-                    entry.key == key && matches!(&entry.value, AidlValue::IntValue(v) if *v == val)
-                };
-
-                check_str(&event.payload[0], "CLASS_NAME", "class")
-                    && check_str(&event.payload[1], "METHOD_NAME", "method")
-                    && check_int(&event.payload[2], "POSITION", 2)
-                    && check_str(&event.payload[3], "VALUE", "hello")
-            })
-            .returning(|_, _| Ok(()))
-            .once();
-
-        let test_bridge = TestUprobeStatsBridgeService { mock: Arc::new(Mutex::new(mock_bridge)) };
-        let mut handler = GenericCallResultHandler { atom_writer, bridge_service: test_bridge };
-
-        let mut event_service_config = EventServiceConfig::new();
-        event_service_config.set_flush(true);
-        let mut delivery_config = DeliveryConfig::new();
-        delivery_config.event_service_config = protobuf::MessageField::some(event_service_config);
-
-        let task = ResolvedTask {
-            id: 1,
-            duration: Duration::from_secs(0),
-            resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
-            resolved_probes: vec![ResolvedProbe {
-                method_descriptor: MethodDescriptor {
-                    fully_qualified_class_name: "class".to_string(),
-                    method_name: "method".to_string(),
-                    fully_qualified_parameters: vec![],
-                },
-                offsets: ExecutableMethodFileOffsets::default(),
-                bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
-                binder_transaction_filters: std::collections::HashMap::new(),
-                resolved_arguments: vec![ResolvedArgumentConfig {
-                    delivery: ArgumentDeliveryConfig {
-                        parameter_index: 2,
-                        bundle_key: None,
-                        atom_field_index: Some(1),
-                    },
-                    bpf_instruction: ResolvedInstruction {
-                        location: ArgumentLocation::Register(0),
-                        value_type: ValueType::VALUE_TYPE_STRING,
-                        slot_index: 0,
-                        path_length: 0,
-                        field_offsets: [0; 3],
-                    },
-                }],
-            }],
-            bpf_maps: HashSet::new(),
-            statsd_logging_config: None,
-            generic_delivery_config: Some(delivery_config),
-        };
-
-        let mut data = GenericCallResult {
-            pc: 0,
-            error_code: 0,
-            error_context: 0,
-            calling_uid: 1000,
-            _padding: 0,
-            primitive_slots: [0; 6],
-            bytes_slots: empty_bytes_slots(),
-        };
-
-        let mut bytes_slot = CapturedBytes {
-            variant: 1,
-            encoding: 0,
-            length_bytes: 5,
-            element_count: 5,
-            data: [0; 128],
-        };
-        let s = "hello";
-        for (i, b) in s.bytes().enumerate() {
-            bytes_slot.data[i] = b as i8;
-        }
-        data.bytes_slots[0] = bytes_slot;
 
         handler.on_item(&task, &data)?;
 

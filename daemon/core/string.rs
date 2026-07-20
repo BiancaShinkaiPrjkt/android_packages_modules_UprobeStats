@@ -2,7 +2,7 @@
 use anyhow::Result;
 use std::borrow::Cow;
 use std::ffi::CStr;
-use uprobestats_bpf_structs::{CapturedBytes, JavaStringBytes};
+use uprobestats_bpf_structs::JavaStringBytes;
 use zerocopy::{Immutable, IntoBytes};
 
 /// Create a `&str` from a `&[u8]` of bytes, returning an `anyhow::Result` on failure.
@@ -83,20 +83,6 @@ pub fn java_string_bytes_as_string(jsb: &JavaStringBytes) -> Result<Cow<'_, str>
         let s = std::char::decode_utf16(code_units).collect::<Result<String, _>>()?;
         Ok(Cow::Owned(s))
     }
-}
-
-/// Decodes a `CapturedBytes` struct (populated by generic instrumentation V2 in BPF) into a Rust String/Cow.
-pub fn captured_bytes_as_string(cb: &CapturedBytes) -> Result<String> {
-    if cb.variant != 1 {
-        anyhow::bail!("CapturedBytes is not a Java String (variant = {})", cb.variant);
-    }
-    let jsb = JavaStringBytes {
-        encoding: cb.encoding,
-        length_bytes: cb.length_bytes,
-        original_char_count: cb.element_count,
-        data: cb.data,
-    };
-    Ok(java_string_bytes_as_string(&jsb)?.into_owned())
 }
 
 #[cfg(test)]
