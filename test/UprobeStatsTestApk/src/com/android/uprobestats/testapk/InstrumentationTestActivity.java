@@ -38,9 +38,15 @@ public class InstrumentationTestActivity extends Activity {
             "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_JIT2";
     public static final String ACTION_TRIGGER_PRIMITIVES_BOTH =
             "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES_BOTH";
+    public static final String ACTION_TRIGGER_STRINGS =
+            "com.android.uprobestats.testapk.TRIGGER_STRINGS";
+    public static final String ACTION_TRIGGER_ARRAYS =
+            "com.android.uprobestats.testapk.TRIGGER_ARRAYS";
     public static final String EXTRA_INT_VAL = "intVal";
     public static final String EXTRA_BOOL_VAL = "boolVal";
     public static final String EXTRA_LONG_VAL = "longVal";
+    public static final String EXTRA_STRING_VAL = "stringVal";
+    public static final String EXTRA_ARRAY_VAL = "arrayVal";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -139,6 +145,20 @@ public class InstrumentationTestActivity extends Activity {
                 testPrimitiveArgs(intVal, boolVal, longVal);
                 testPrimitiveArgsJit2(intVal + 101, !boolVal, longVal + 1001L);
                 break;
+            case ACTION_TRIGGER_STRINGS:
+                String stringVal = intent.getStringExtra(EXTRA_STRING_VAL);
+                Log.i(TAG, "Triggering strings method with stringVal: " + stringVal);
+                testStringArg(stringVal);
+                break;
+            case ACTION_TRIGGER_ARRAYS:
+                String hexStr = intent.getStringExtra(EXTRA_ARRAY_VAL);
+                byte[] arrayVal = hexStr != null ? hexStringToByteArray(hexStr) : null;
+                Log.i(
+                        TAG,
+                        "Triggering arrays method with arrayVal length: "
+                                + (arrayVal != null ? arrayVal.length : "null"));
+                testArrayArg(1, 2L, 3, "dummy", arrayVal);
+                break;
             default:
                 throw new IllegalArgumentException("Unknown action: " + actionToTake);
         }
@@ -158,5 +178,23 @@ public class InstrumentationTestActivity extends Activity {
 
     public void testPrimitiveArgsAot(int i, boolean b, long l) {
         Log.i(TAG, "testPrimitiveArgsAot called with " + i + ", " + b + ", " + l);
+    }
+
+    public void testStringArg(String s) {
+        Log.i(TAG, "testStringArg called with " + s);
+    }
+
+    public void testArrayArg(int f1, long f2, int f3, String f4, byte[] f5) {
+        Log.i(TAG, "testArrayArg called with length " + (f5 != null ? f5.length : "null"));
+    }
+
+    private static byte[] hexStringToByteArray(String s) {
+        int len = s.length();
+        byte[] data = new byte[len / 2];
+        for (int i = 0; i < len; i += 2) {
+            data[i / 2] = (byte) ((Character.digit(s.charAt(i), 16) << 4)
+                                 + Character.digit(s.charAt(i+1), 16));
+        }
+        return data;
     }
 }

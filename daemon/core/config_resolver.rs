@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_ulong;
 use std::time::Duration;
 use thiserror::Error;
+use uprobestats_bpf_structs::{MAX_BYTES_SLOTS, MAX_PRIMITIVE_SLOTS};
 use uprobestats_proto::config::{
     UprobestatsConfig,
     uprobestats_config::{
@@ -580,6 +581,8 @@ fn map_type_string_to_value_type(type_str: &str) -> Option<ValueType> {
         "byte" => Some(ValueType::VALUE_TYPE_BYTE),
         "short" => Some(ValueType::VALUE_TYPE_SHORT),
         "char" => Some(ValueType::VALUE_TYPE_CHAR),
+        "java.lang.String" => Some(ValueType::VALUE_TYPE_STRING),
+        "[B" => Some(ValueType::VALUE_TYPE_ARRAY),
         _ => None,
     }
 }
@@ -630,11 +633,6 @@ fn validate_argument_config(
         }
         if let Some(proto_val_type) = java_obj_config.value_type {
             let proto_val_type = proto_val_type.enum_value_or_default();
-            if proto_val_type == ValueType::VALUE_TYPE_STRING
-                || proto_val_type == ValueType::VALUE_TYPE_ARRAY
-            {
-                bail!("String and Array extraction are not supported in this version");
-            }
             if let Some(sig_val_type) = val_type {
                 if sig_val_type != proto_val_type {
                     bail!(
@@ -644,11 +642,15 @@ fn validate_argument_config(
                     );
                 }
             } else {
-                bail!(
-                    "Configured value_type {:?} for non-primitive parameter {}",
-                    proto_val_type,
-                    param_type
-                );
+                if proto_val_type != ValueType::VALUE_TYPE_STRING
+                    && proto_val_type != ValueType::VALUE_TYPE_ARRAY
+                {
+                    bail!(
+                        "Configured value_type {:?} for non-primitive parameter {}",
+                        proto_val_type,
+                        param_type
+                    );
+                }
             }
         }
     }
@@ -681,6 +683,9 @@ fn resolve_instrumentation_config(
         "InstrumentationConfig must configure at least one delivery target (event_service_config or statsd_config)"
     );
 
+    let mut primitive_slot_count = 0;
+    let mut bytes_slot_count = 0;
+
     // TODO(b/530240655): Read `is_static` from the configuration (`ProbeConfig` /
     // `InstrumentationConfig`) and pass it down when computing parameter register and stack slot
     // locations so static methods correctly map to X1 instead of X2.
@@ -692,12 +697,31 @@ fn resolve_instrumentation_config(
         })
         .collect::<Result<Vec<_>>>()?;
 
+    if validated_configs.len() > MAX_PRIMITIVE_SLOTS as usize {
+        bail!(
+            "Too many total arguments configured across bytes and primitives (max {})",
+            MAX_PRIMITIVE_SLOTS
+        );
+    }
+
     validated_configs
         .into_iter()
-        .enumerate()
-        .map(|(slot_index, (delivery, value_type))| {
-            if slot_index >= 6 {
-                bail!("Too many primitive arguments configured (max 6)");
+        .map(|(delivery, value_type)| {
+            let slot_index;
+            if value_type == ValueType::VALUE_TYPE_STRING
+                || value_type == ValueType::VALUE_TYPE_ARRAY
+            {
+                if bytes_slot_count >= MAX_BYTES_SLOTS as usize {
+                    bail!("Too many bytes arguments configured (max {})", MAX_BYTES_SLOTS);
+                }
+                slot_index = bytes_slot_count;
+                bytes_slot_count += 1;
+            } else {
+                if primitive_slot_count >= MAX_PRIMITIVE_SLOTS as usize {
+                    bail!("Too many primitive arguments configured (max {})", MAX_PRIMITIVE_SLOTS);
+                }
+                slot_index = primitive_slot_count;
+                primitive_slot_count += 1;
             }
 
             // TODO(b/530240655): This calculation unconditionally assumes an instance method (`+ 2` for
@@ -1230,7 +1254,7 @@ mod tests {
 
     #[test]
     fn resolves_instrumentation_config() {
-        let is_flag_enabled = uprobestats_flags_rust::generic_instrumentation();
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1260,31 +1284,26 @@ mod tests {
             &MockOffsetResolver::success(),
         );
 
-        if is_flag_enabled {
-            let resolved_task = result.unwrap();
-            let probe = &resolved_task.resolved_probes[0];
-            assert_eq!(probe.resolved_arguments.len(), 2);
-            let args = &probe.resolved_arguments;
-            assert_eq!(args[0].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT32);
-            assert_eq!(args[0].bpf_instruction.slot_index, 0);
-            assert_eq!(args[1].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT64);
-            assert_eq!(args[1].bpf_instruction.slot_index, 1);
-            let arch = get_current_arch().unwrap();
-            let expected_location_0 = match arch {
-                Arch::Arm64 => ArgumentLocation::Register(2),
-                Arch::X86_64 => ArgumentLocation::Register(2),
-            };
-            assert_eq!(args[0].bpf_instruction.location, expected_location_0);
-        } else {
-            assert_err_contains(result, "generic_instrumentation flag is disabled");
-        }
+        let resolved_task = result.unwrap();
+        let probe = &resolved_task.resolved_probes[0];
+        assert_eq!(probe.resolved_arguments.len(), 2);
+        let args = &probe.resolved_arguments;
+        assert_eq!(args[0].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT32);
+        assert_eq!(args[0].bpf_instruction.slot_index, 0);
+        assert_eq!(args[1].bpf_instruction.value_type, ValueType::VALUE_TYPE_INT64);
+        assert_eq!(args[1].bpf_instruction.slot_index, 1);
+        let arch = get_current_arch().unwrap();
+        let expected_location_0 = match arch {
+            Arch::Arm64 => ArgumentLocation::Register(2),
+            Arch::X86_64 => ArgumentLocation::Register(2),
+        };
+        assert_eq!(args[0].bpf_instruction.location, expected_location_0);
     }
 
     #[test]
+
     fn rejects_nested_field_configs() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1317,9 +1336,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_signature_types() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1348,10 +1365,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_string_and_array_configs() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+    fn resolves_string_configs() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1380,14 +1395,17 @@ mod tests {
             &MockProcessResolver::success(),
             &MockOffsetResolver::success(),
         );
-        assert_err_contains(result, "String and Array extraction are not supported");
+        let resolved_task = result.unwrap();
+        let probe = &resolved_task.resolved_probes[0];
+        assert!(!probe.resolved_arguments.is_empty());
+        let inst = &probe.resolved_arguments[0].bpf_instruction;
+        assert_eq!(inst.value_type, ValueType::VALUE_TYPE_STRING);
+        assert_eq!(inst.slot_index, 0);
     }
 
     #[test]
     fn rejects_missing_delivery_target() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1421,9 +1439,7 @@ mod tests {
 
     #[test]
     fn rejects_too_many_arguments() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1451,14 +1467,60 @@ mod tests {
             &MockProcessResolver::success(),
             &MockOffsetResolver::success(),
         );
-        assert_err_contains(result, "Too many primitive arguments configured (max 6)");
+        assert_err_contains(
+            result,
+            &format!(
+                "Too many total arguments configured across bytes and primitives (max {})",
+                MAX_PRIMITIVE_SLOTS
+            ),
+        );
+    }
+
+    #[test]
+    fn rejects_too_many_total_arguments_combined() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        let mut params = vec!["java.lang.String".to_string(); MAX_BYTES_SLOTS as usize];
+        params
+            .extend(vec!["int".to_string(); (MAX_PRIMITIVE_SLOTS - MAX_BYTES_SLOTS + 3) as usize]);
+        task.probe_configs[0].fully_qualified_parameters = params;
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut configs = Vec::new();
+        for i in 0..(MAX_PRIMITIVE_SLOTS + 1) {
+            let mut arg = ArgumentConfig::new();
+            arg.set_parameter_index(i as i32);
+            arg.set_atom_field_index(i as i32 + 1);
+            configs.push(arg);
+        }
+        inst_config.argument_configs = configs;
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert_err_contains(
+            result,
+            &format!(
+                "Too many total arguments configured across bytes and primitives (max {})",
+                MAX_PRIMITIVE_SLOTS
+            ),
+        );
     }
 
     #[test]
     fn resolves_stack_arguments() {
-        if !uprobestats_flags_rust::generic_instrumentation() {
-            return;
-        }
+        uprobestats_flags_rust::set_generic_instrumentation(true);
 
         let mut task = make_task(10);
         task.probe_configs.push(make_probe(
@@ -1493,5 +1555,39 @@ mod tests {
             Arch::X86_64 => ArgumentLocation::StackOffset(32),
         };
         assert_eq!(arg.bpf_instruction.location, expected_location);
+    }
+
+    #[test]
+    fn resolves_array_arguments() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["[B".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap();
+        assert_eq!(result.resolved_probes[0].resolved_arguments.len(), 1);
+        let arg = &result.resolved_probes[0].resolved_arguments[0];
+        assert_eq!(arg.bpf_instruction.value_type, ValueType::VALUE_TYPE_ARRAY);
     }
 }
