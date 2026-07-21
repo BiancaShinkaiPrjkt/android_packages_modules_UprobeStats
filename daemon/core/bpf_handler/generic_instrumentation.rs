@@ -8,7 +8,7 @@ use crate::{
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
     config_resolver::ResolvedTask,
-    string::captured_bytes_as_string,
+    string::{captured_bytes_as_string, captured_bytes_as_vec},
 };
 use anyhow::{Result, anyhow, bail};
 use log::{debug, error, trace};
@@ -159,8 +159,10 @@ where
             let value_type = mapping.bpf_instruction.value_type;
             let slot = mapping.bpf_instruction.slot_index as usize;
 
-            let (statsd_val, aidl_val) = if value_type == ValueType::VALUE_TYPE_STRING {
-                extract_string_argument_value(slot, &data.bytes_slots)?
+            let (statsd_val, aidl_val) = if value_type == ValueType::VALUE_TYPE_STRING
+                || value_type == ValueType::VALUE_TYPE_ARRAY
+            {
+                extract_string_or_array_argument_value(value_type, slot, &data.bytes_slots)?
             } else {
                 extract_primitive_argument_value(value_type, slot, &data.primitive_slots)?
             };
@@ -215,15 +217,23 @@ where
     }
 }
 
-fn extract_string_argument_value(
+fn extract_string_or_array_argument_value(
+    value_type: ValueType,
     slot: usize,
     bytes_slots: &[CapturedBytes],
 ) -> Result<(Value, AidlValue)> {
     let bytes = bytes_slots
         .get(slot)
         .ok_or_else(|| anyhow!("Invalid bytes slot index in mapping: {}", slot))?;
-    let s = captured_bytes_as_string(bytes)?;
-    Ok((Value::String(s.clone()), AidlValue::StringValue(s)))
+    if value_type == ValueType::VALUE_TYPE_STRING {
+        let s = captured_bytes_as_string(bytes)?;
+        Ok((Value::String(s.clone()), AidlValue::StringValue(s)))
+    } else if value_type == ValueType::VALUE_TYPE_ARRAY {
+        let b = captured_bytes_as_vec(bytes)?;
+        Ok((Value::Bytes(b.clone()), AidlValue::BytesValue(b)))
+    } else {
+        bail!("Unexpected value type for bytes slot: {:?}", value_type);
+    }
 }
 
 fn extract_primitive_argument_value(
@@ -269,6 +279,7 @@ fn extract_primitive_argument_value(
 #[cfg(test)]
 mod test {
     use super::*;
+    use uprobestats_bpf_structs::CapturedBytes;
     use crate::{
         atom::{Field, UnstructuredAtom, Value, test::TestAtomWriter},
         config_resolver::{
@@ -281,7 +292,6 @@ mod test {
     use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::IUprobeStatsBridgeService::MockIUprobeStatsBridgeService;
     use anyhow::Result;
     use std::collections::HashSet;
-    use uprobestats_bpf_structs::CapturedBytes;
     use std::time::Duration;
     use uprobestats_proto::config::uprobestats_config::task::StatsdLoggingConfig;
 
@@ -715,6 +725,127 @@ mod test {
         };
         let s = "hello";
         for (i, b) in s.bytes().enumerate() {
+            bytes_slot.data[i] = b as _;
+        }
+        data.bytes_slots[0] = bytes_slot;
+
+        handler.on_item(&task, &data)?;
+
+        assert_eq!(handler.atom_writer.written.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn generic_handler_routes_array_to_bridge_service() -> Result<()> {
+        use crate::bpf_handler::dynamic_instrumentation_payload::DynamicInstrumentationPayloadId;
+        use crate::config_resolver::{
+            ExecutableMethodFileOffsets, MethodDescriptor, ResolvedArgumentConfig,
+            ResolvedInstruction,
+        };
+        use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Value::Value as AidlValue;
+        use uprobestats_proto::config::uprobestats_config::task::{
+            DeliveryConfig, EventServiceConfig,
+        };
+
+        let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
+        let mut mock_bridge = MockIUprobeStatsBridgeService::new();
+
+        let expected_bytes = vec![1, 2, 3, 4, 5];
+        let expected_bytes_clone = expected_bytes.clone();
+
+        mock_bridge
+            .expect_enqueueEvent()
+            .withf(move |event, flush| {
+                if !*flush {
+                    return false;
+                }
+                if event.uid != 1000 {
+                    return false;
+                }
+                if event.payloadId != DynamicInstrumentationPayloadId::GenericMethodCallV1 as i32 {
+                    return false;
+                }
+                if event.payload.len() != 4 {
+                    return false;
+                }
+
+                let check_str = |entry: &uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry, key: &str, val: &str| {
+                    entry.key == key && matches!(&entry.value, AidlValue::StringValue(s) if s == val)
+                };
+                let check_int = |entry: &uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry, key: &str, val: i32| {
+                    entry.key == key && matches!(&entry.value, AidlValue::IntValue(v) if *v == val)
+                };
+                let check_bytes = |entry: &uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::Entry::Entry, key: &str, val: &[u8]| {
+                    entry.key == key && matches!(&entry.value, AidlValue::BytesValue(b) if b == val)
+                };
+
+                check_str(&event.payload[0], "CLASS_NAME", "class")
+                    && check_str(&event.payload[1], "METHOD_NAME", "method")
+                    && check_int(&event.payload[2], "POSITION", 2)
+                    && check_bytes(&event.payload[3], "VALUE", &expected_bytes_clone)
+            })
+            .returning(|_, _| Ok(()))
+            .once();
+
+        let test_bridge = TestUprobeStatsBridgeService { mock: Arc::new(Mutex::new(mock_bridge)) };
+        let mut handler = GenericCallResultHandler { atom_writer, bridge_service: test_bridge };
+
+        let mut event_service_config = EventServiceConfig::new();
+        event_service_config.set_flush(true);
+        let mut delivery_config = DeliveryConfig::new();
+        delivery_config.event_service_config = protobuf::MessageField::some(event_service_config);
+
+        let task = ResolvedTask {
+            id: 1,
+            duration: Duration::from_secs(0),
+            resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
+            resolved_probes: vec![ResolvedProbe {
+                method_descriptor: MethodDescriptor {
+                    fully_qualified_class_name: "class".to_string(),
+                    method_name: "method".to_string(),
+                    fully_qualified_parameters: vec![],
+                },
+                offsets: ExecutableMethodFileOffsets::default(),
+                bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
+                binder_transaction_filters: std::collections::HashMap::new(),
+                resolved_arguments: vec![ResolvedArgumentConfig {
+                    delivery: ArgumentDeliveryConfig {
+                        parameter_index: 2,
+                        bundle_key: None,
+                        atom_field_index: Some(1),
+                    },
+                    bpf_instruction: ResolvedInstruction {
+                        location: ArgumentLocation::Register(0),
+                        value_type: ValueType::VALUE_TYPE_ARRAY,
+                        slot_index: 0,
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    },
+                }],
+            }],
+            bpf_maps: HashSet::new(),
+            statsd_logging_config: None,
+            generic_delivery_config: Some(delivery_config),
+        };
+
+        let mut data = GenericCallResult {
+            pc: 0,
+            error_code: 0,
+            error_context: 0,
+            calling_uid: 1000,
+            _padding: 0,
+            primitive_slots: [0; 6],
+            bytes_slots: empty_bytes_slots(),
+        };
+
+        let mut bytes_slot = CapturedBytes {
+            variant: 2, // 2 = Java Array
+            encoding: 0,
+            length_bytes: 5,
+            element_count: 5,
+            data: [0; 128],
+        };
+        for (i, &b) in expected_bytes.iter().enumerate() {
             bytes_slot.data[i] = b as _;
         }
         data.bytes_slots[0] = bytes_slot;

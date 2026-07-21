@@ -582,6 +582,7 @@ fn map_type_string_to_value_type(type_str: &str) -> Option<ValueType> {
         "short" => Some(ValueType::VALUE_TYPE_SHORT),
         "char" => Some(ValueType::VALUE_TYPE_CHAR),
         "java.lang.String" => Some(ValueType::VALUE_TYPE_STRING),
+        "[B" => Some(ValueType::VALUE_TYPE_ARRAY),
         _ => None,
     }
 }
@@ -632,9 +633,6 @@ fn validate_argument_config(
         }
         if let Some(proto_val_type) = java_obj_config.value_type {
             let proto_val_type = proto_val_type.enum_value_or_default();
-            if proto_val_type == ValueType::VALUE_TYPE_ARRAY {
-                bail!("Array extraction is not supported in this version");
-            }
             if let Some(sig_val_type) = val_type {
                 if sig_val_type != proto_val_type {
                     bail!(
@@ -644,7 +642,9 @@ fn validate_argument_config(
                     );
                 }
             } else {
-                if proto_val_type != ValueType::VALUE_TYPE_STRING {
+                if proto_val_type != ValueType::VALUE_TYPE_STRING
+                    && proto_val_type != ValueType::VALUE_TYPE_ARRAY
+                {
                     bail!(
                         "Configured value_type {:?} for non-primitive parameter {}",
                         proto_val_type,
@@ -708,7 +708,9 @@ fn resolve_instrumentation_config(
         .into_iter()
         .map(|(delivery, value_type)| {
             let slot_index;
-            if value_type == ValueType::VALUE_TYPE_STRING {
+            if value_type == ValueType::VALUE_TYPE_STRING
+                || value_type == ValueType::VALUE_TYPE_ARRAY
+            {
                 if bytes_slot_count >= MAX_BYTES_SLOTS as usize {
                     bail!("Too many bytes arguments configured (max {})", MAX_BYTES_SLOTS);
                 }
@@ -1553,5 +1555,39 @@ mod tests {
             Arch::X86_64 => ArgumentLocation::StackOffset(32),
         };
         assert_eq!(arg.bpf_instruction.location, expected_location);
+    }
+
+    #[test]
+    fn resolves_array_arguments() {
+        if !uprobestats_flags_rust::generic_instrumentation() {
+            return;
+        }
+
+        let mut task = make_task(10);
+        task.probe_configs.push(make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        ));
+        task.probe_configs[0].fully_qualified_parameters = vec!["[B".to_string()];
+
+        let mut inst_config = make_instrumentation_config_with_statsd();
+        let mut arg1 = ArgumentConfig::new();
+        arg1.set_parameter_index(0);
+        arg1.set_atom_field_index(1);
+        inst_config.argument_configs = vec![arg1];
+        task.instrumentation_config = Some(inst_config).into();
+        task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap();
+        assert_eq!(result.resolved_probes[0].resolved_arguments.len(), 1);
+        let arg = &result.resolved_probes[0].resolved_arguments[0];
+        assert_eq!(arg.bpf_instruction.value_type, ValueType::VALUE_TYPE_ARRAY);
     }
 }
