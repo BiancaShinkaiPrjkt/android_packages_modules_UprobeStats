@@ -1,9 +1,10 @@
 rust_defaults {
-    name: "uprobestats_core_base_defaults",
+    name: "uprobestats_core_defaults",
     defaults: [
         "uprobestats_apex_defaults",
         "uprobestats_core_rustlibs_defaults",
         "uprobestats_features_defaults",
+        "uprobestats_flags_rustlibs_defaults",
         "uprobestats_proto_rustlibs_defaults",
     ],
     srcs: ["uprobestats_core.rs"],
@@ -19,22 +20,6 @@ rust_defaults {
     proc_macros: ["libpaste"],
 }
 
-rust_defaults {
-    name: "uprobestats_core_defaults",
-    defaults: [
-        "uprobestats_core_base_defaults",
-        "uprobestats_flags_rustlibs_defaults",
-    ],
-}
-
-rust_defaults {
-    name: "uprobestats_core_test_defaults",
-    defaults: [
-        "uprobestats_core_base_defaults",
-        "uprobestats_flags_rustlibs_test_defaults",
-    ],
-}
-
 rust_library {
     name: "libuprobestats_core",
     crate_name: "uprobestats_core",
@@ -47,7 +32,7 @@ rust_library {
 rust_library {
     name: "libuprobestats_core_test",
     crate_name: "uprobestats_core",
-    defaults: ["uprobestats_core_test_defaults"],
+    defaults: ["uprobestats_core_defaults"],
     cfgs: ["uprobestats_test"],
     rustlibs: [
         "liblibc",
@@ -56,7 +41,7 @@ rust_library {
 
 rust_test_host {
     name: "uprobestats-core-test",
-    defaults: ["uprobestats_core_test_defaults"],
+    defaults: ["uprobestats_core_defaults"],
     rustlibs: ["libmockall"],
     test_suites: [
         "general-tests",

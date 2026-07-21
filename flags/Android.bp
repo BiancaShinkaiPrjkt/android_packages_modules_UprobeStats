@@ -96,21 +96,3 @@ rust_aconfig_library {
     aconfig_declarations: "uprobestats_flags",
     host_supported: true,
 }
-
-rust_aconfig_library {
-    name: "libuprobestats_mainline_flags_rust_test",
-    crate_name: "uprobestats_mainline_flags_rust",
-    defaults: ["uprobestats_apex_defaults"],
-    aconfig_declarations: "uprobestats_mainline_flags",
-    host_supported: true,
-    mode: "test",
-}
-
-rust_aconfig_library {
-    name: "libuprobestats_flags_rust_test",
-    crate_name: "uprobestats_flags_rust",
-    defaults: ["uprobestats_apex_defaults"],
-    aconfig_declarations: "uprobestats_flags",
-    host_supported: true,
-    mode: "test",
-}
