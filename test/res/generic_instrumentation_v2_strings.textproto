@@ -1,0 +1,28 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+  probe_configs {
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_call_detail"
+    fully_qualified_class_name: "com.android.uprobestats.testapk.InstrumentationTestActivity"
+    method_name: "testStringArg"
+    fully_qualified_parameters: ["java.lang.String"]
+  }
+  bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
+  target_process_name: "com.android.uprobestats.testapk"
+  duration_seconds: 5
+  instrumentation_config {
+    argument_configs {
+      parameter_index: 0 # String
+      atom_field_index: 1 # Write to field 1 (package_name string field) of atom 1018
+      java_object_config {
+        value_type: VALUE_TYPE_STRING
+      }
+    }
+    delivery_config {
+      statsd_config {
+        atom_id: 1018 # SetComponentEnabledSettingReported
+      }
+    }
+  }
+}

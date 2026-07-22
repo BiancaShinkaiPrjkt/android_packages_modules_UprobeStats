@@ -16,14 +16,11 @@
 
 package com.android.uprobestats;
 
-import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BINDER_TRANSACTION;
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SCALED_INSTRUMENTATION;
 import static android.uprobestats.mainline.flags.Flags.FLAG_ENABLE_BITMAP_SNAPSHOT;
 import static android.uprobestats.mainline.flags.Flags.FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES;
-import static com.android.uprobestats.flags.Flags.FLAG_SCREENSHOT_ABUSE_TRACKING;
-import static com.android.uprobestats.flags.Flags.FLAG_GENERIC_INSTRUMENTATION;
 import static com.android.uprobestats.flags.Flags.FLAG_KEEPALIVE_WAKELOCK_ABUSE;
-
+import static com.android.uprobestats.flags.Flags.FLAG_SCREENSHOT_ABUSE_TRACKING;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
@@ -38,28 +35,23 @@ import android.platform.test.flag.junit.host.HostFlagsValueProvider;
 
 import com.android.compatibility.common.util.CpuFeatures;
 import com.android.os.framework.FrameworkExtensionAtoms;
+import com.android.tradefed.device.ITestDevice;
+import com.android.tradefed.invoker.TestInformation;
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
+import com.android.tradefed.testtype.junit4.AfterClassWithInfo;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.util.RunUtil;
 
-import com.android.tradefed.device.ITestDevice;
-import com.android.tradefed.invoker.TestInformation;
-import com.android.tradefed.testtype.junit4.AfterClassWithInfo;
-
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 
-import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 @RunWith(DeviceJUnit4ClassRunner.class)
-public class UprobeStatsTest extends BaseHostJUnit4Test {
+public class UseCaseTest extends BaseHostJUnit4Test {
 
     private static final int CINNAMON_BUN = 37; // android.os.Build.VERSION_CODES.CINNAMON_BUN
 
@@ -67,15 +59,12 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
             "test_bss_setBatteryState_artApi.textproto";
     private static final String TEMP_ALLOWLIST_CONFIG =
             "test_updateDeviceIdleTempAllowlist.textproto";
-    private static final String CONFIG_NAME = "config";
-    private static final String CMD_SETPROP_UPROBESTATS = "setprop ctl.start uprobestats";
-    private static final String CONFIG_DIR = "/data/misc/uprobestats-configs/";
 
     private static final String BITMAP_ALLOCATION_CONFIG = "bitmap.textproto";
     private static final String BITMAP_ALLOCATION_SNAPSHOT_CONFIG = "bitmap_snapshot.textproto";
     private static final String BITMAP_TESTAPP_PACKAGE_NAME = "com.android.uprobestats.bitmap";
-    private static final String BINDER_TRANSACTION_CONFIG = "binder.textproto";
     private static final String WAKELOCK_TEST_APP_PACKAGE = "com.android.uprobestats.wakelock";
+    private static final String TEST_MALWARE_SIGNAL_CONFIG = "disruptive_app.textproto";
 
     /**
      * Stores the original system_server compiler filter before we force 'speed' compilation so we
@@ -303,76 +292,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(FLAG_ENABLE_BINDER_TRANSACTION)
-    public void binderTransaction() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
-
-        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                getClass(),
-                BINDER_TRANSACTION_CONFIG,
-                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
-
-        mUprobeStatsTestRule.waitForBpfAttachment(
-                UprobeStatsBpfProgram.PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL);
-
-        // Should trigger IBatteryStats#noteStartSensor
-        DeviceUtils.turnScreenOff(getDevice());
-        DeviceUtils.turnScreenOn(getDevice());
-
-        // See if the atom made it
-        TestUprobeStatsAtomReported reported =
-                mUprobeStatsTestRule.waitForExtensionAtom(
-                        UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                        atom -> atom.getSecondField() == 1); // Code == 1 (noteStartSensor)
-
-        assertThat(reported.getFirstField()).isGreaterThan(0); // Calling UID
-        assertThat(reported.getSecondField()).isEqualTo(1); // Code
-        assertThat(reported.getThirdField()).isGreaterThan(0); // KTIME_NS
-
-        mUprobeStatsTestRule.assertSelfMetricsReported(
-                UprobeStatsBpfProgram.PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_BINDER_OUTPUT_BUF);
-
-        // TODO(b/413078491): use the test infra from UprobeStats/test/cts to assert that the
-        // correct events were enqueued to the event service (although a unit test does already
-        // check this, and the self metrics test that the bpf was successfully attached and produced
-        // events).
-    }
-
-    private static final String TEST_MALWARE_SIGNAL_CONFIG = "disruptive_app.textproto";
-    private static final String RESOLVE_PROCESS_FRAMEWORK_CONFIG =
-            "resolve_process_framework.textproto";
-    private static final String RESOLVE_PROCESS_CUSTOM_CONFIG = "resolve_process_custom.textproto";
-    private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG =
-            "generic_instrumentation_primitive_args.textproto";
-    private static final String GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG =
-            "generic_instrumentation_v2_primitive_args.textproto";
-    private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
-            "generic_instrumentation_primitive_args_aot.textproto";
-    private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
-            "generic_instrumentation_jit_crosstalk.textproto";
-    private static final String TEST_APK_PACKAGE_NAME = "com.android.uprobestats.testapk";
-    private static final String TEST_APK_ACTIVITY_NAME = "InstrumentationTestActivity";
-    private static final String TEST_APK_COMPONENT_NAME =
-            TEST_APK_PACKAGE_NAME + "/." + TEST_APK_ACTIVITY_NAME;
-    private static final String ACTION_TRIGGER_FRAMEWORK =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_FRAMEWORK";
-    private static final String ACTION_TRIGGER_CUSTOM = TEST_APK_PACKAGE_NAME + ".TRIGGER_CUSTOM";
-    private static final String ACTION_TRIGGER_PRIMITIVES =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES";
-    private static final String ACTION_TRIGGER_PRIMITIVES_AOT =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_AOT";
-    private static final String ACTION_TRIGGER_PRIMITIVES_JIT =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_JIT";
-    private static final String ACTION_TRIGGER_PRIMITIVES_JIT2 =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_JIT2";
-    private static final String ACTION_TRIGGER_PRIMITIVES_BOTH =
-            TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES_BOTH";
-    private static final String EXTRA_INT_VAL = "intVal";
-    private static final String EXTRA_BOOL_VAL = "boolVal";
-    private static final String EXTRA_LONG_VAL = "longVal";
-
-    @Test
     @RequiresFlagsEnabled(FLAG_UPROBESTATS_MONITOR_DISRUPTIVE_APP_ACTIVITIES)
     public void disruptiveAppActivity() throws Exception {
         assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
@@ -512,243 +431,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 atom ->
                         atom.getCallingPackageName().equals("com.android.uprobestats.disruptive")
                                 && atom.getIntentAction().equals(utf16Action));
-    }
-
-    @Test
-    public void apkProcess_frameworkMethod() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                RESOLVE_PROCESS_FRAMEWORK_CONFIG,
-                ACTION_TRIGGER_FRAMEWORK,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_TIMESTAMP_BUF,
-                null);
-    }
-
-    @Test
-    public void apkProcess_apkMethod() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                RESOLVE_PROCESS_CUSTOM_CONFIG,
-                ACTION_TRIGGER_CUSTOM,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_TIMESTAMP_BUF,
-                null);
-    }
-
-    @Test
-    public void apkProcess_genericInstrumentation_primitiveArgs() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG,
-                ACTION_TRIGGER_PRIMITIVES,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
-                new ExpectedValues(123, true, 456L));
-    }
-
-    @Test
-    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
-    public void apkProcess_genericInstrumentation_v2_primitiveArgs() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-
-        getDevice().executeShellCommand(
-                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
-
-        try (AutoCloseable a =
-                DeviceUtils.withActivity(
-                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
-
-            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG,
-                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
-
-            mUprobeStatsTestRule.waitForBpfAttachment(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
-
-            String command = "am start -n " + TEST_APK_COMPONENT_NAME
-                    + " -e action " + ACTION_TRIGGER_PRIMITIVES
-                    + " --ei intVal 123 --ez boolVal true --el longVal 456";
-            getDevice().executeShellCommand(command);
-
-            // Verify with V2 non-sequential mapping:
-            // parameter 0 (int 123) -> field 2
-            // parameter 1 (bool true) -> field 1
-            // parameter 2 (long 456) -> field 3
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 1L
-                                    && atom.getSecondField() == 123L
-                                    && atom.getThirdField() == 456L);
-
-            mUprobeStatsTestRule.assertSelfMetricsReported(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
-                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
-                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
-        }
-    }
-
-    @Test
-    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
-    public void apkProcess_genericInstrumentation_jitCrossTalk() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-
-        try (AutoCloseable a =
-                DeviceUtils.withActivity(
-                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
-
-            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG,
-                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
-
-            mUprobeStatsTestRule.waitForBpfAttachment(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL);
-
-            // 1. Trigger Phase A: Method A only (calls testPrimitiveArgs once)
-            String cmdA =
-                    "am start -n "
-                            + TEST_APK_COMPONENT_NAME
-                            + " -e action "
-                            + ACTION_TRIGGER_PRIMITIVES
-                            + " --ei "
-                            + EXTRA_INT_VAL
-                            + " 101"
-                            + " --ez "
-                            + EXTRA_BOOL_VAL
-                            + " true"
-                            + " --el "
-                            + EXTRA_LONG_VAL
-                            + " 1001";
-            getDevice().executeShellCommand(cmdA);
-
-            RunUtil.getDefault().sleep(500);
-
-            // 2. Trigger Phase B: Method B only (calls testPrimitiveArgsJit2 once)
-            String cmdB =
-                    "am start -n "
-                            + TEST_APK_COMPONENT_NAME
-                            + " -e action "
-                            + ACTION_TRIGGER_PRIMITIVES_JIT2
-                            + " --ei "
-                            + EXTRA_INT_VAL
-                            + " 202"
-                            + " --ez "
-                            + EXTRA_BOOL_VAL
-                            + " false"
-                            + " --el "
-                            + EXTRA_LONG_VAL
-                            + " 2002";
-            getDevice().executeShellCommand(cmdB);
-
-            RunUtil.getDefault().sleep(500);
-
-            // 3. Trigger Phase C: Both Methods in sequence
-            String cmdBoth =
-                    "am start -n "
-                            + TEST_APK_COMPONENT_NAME
-                            + " -e action "
-                            + ACTION_TRIGGER_PRIMITIVES_BOTH
-                            + " --ei "
-                            + EXTRA_INT_VAL
-                            + " 303"
-                            + " --ez "
-                            + EXTRA_BOOL_VAL
-                            + " true"
-                            + " --el "
-                            + EXTRA_LONG_VAL
-                            + " 3003";
-            getDevice().executeShellCommand(cmdBoth);
-
-            // 4. Synchronously wait & assert that all 4 unique parameter-isolated execution atoms are reported.
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 101L
-                                    && atom.getSecondField() == 1L
-                                    && atom.getThirdField() == 1001L);
-
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 202L
-                                    && atom.getSecondField() == 0L
-                                    && atom.getThirdField() == 2002L);
-
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 303L
-                                    && atom.getSecondField() == 1L
-                                    && atom.getThirdField() == 3003L);
-
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 404L
-                                    && atom.getSecondField() == 0L
-                                    && atom.getThirdField() == 4004L);
-
-            // Wait for uprobestats process to complete and exit fully
-            mUprobeStatsTestRule.waitForUprobeStatsExit(30, TimeUnit.SECONDS);
-
-            // Assert that EXACTLY 4 atoms in total of this type were reported
-            long reportedAtomsCount =
-                    mUprobeStatsTestRule
-                            .getExtensionAtoms(
-                                    UprobestatsExtensionAtoms.testUprobestatsAtomReported)
-                            .count();
-            assertThat(reportedAtomsCount).isEqualTo(4L);
-
-            // Double-check BPF self-telemetry records exactly 4 events polled in total
-            mUprobeStatsTestRule.assertSelfMetricsReported(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
-                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
-                    atom -> assertThat(atom.getEventsCount()).isEqualTo(4L));
-        }
-    }
-
-    @Test
-    public void apkProcess_genericInstrumentation_primitiveArgsAot() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG,
-                ACTION_TRIGGER_PRIMITIVES_AOT,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
-                new ExpectedValues(123, true, 456L));
-    }
-
-    @Test
-    public void apkProcess_genericInstrumentation_primitiveArgs_negative() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG,
-                ACTION_TRIGGER_PRIMITIVES,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
-                new ExpectedValues(-123, false, -456L));
-    }
-
-    @Test
-    public void apkProcess_genericInstrumentation_primitiveArgsAot_negative() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-        genericInstrumentationTest(
-                GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG,
-                ACTION_TRIGGER_PRIMITIVES_AOT,
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_DETAIL,
-                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_CALL_DETAIL_BUF,
-                new ExpectedValues(-123, false, -456L));
     }
 
     @Test
@@ -1005,64 +687,18 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         ITestDevice device = getDevice();
         final String originalFilter =
                 device.executeShellCommand("getprop dalvik.vm.systemservercompilerfilter").trim();
-        // We fallback to "speed-profile" if the original property key is unset (empty).
-        // This is because 'setprop' and 'odrefresh' shell commands require non-empty arguments
-        // to avoid syntax crashes during cleanup, and "speed-profile" is the standard default.
         sOriginalSystemServerCompilerFilter =
                 originalFilter.isEmpty() ? "speed-profile" : originalFilter;
         device.executeShellCommand("su root setprop dalvik.vm.systemservercompilerfilter speed");
         device.executeShellCommand(
                 "su root /apex/com.android.art/bin/odrefresh "
                         + "--system-server-compiler-filter=speed --force-compile");
-        // RATIONALE FOR SOFT REBOOT OVER COLD REBOOT:
-        // We deliberately perform a Zygote/userspace runtime soft reboot ("ctl.restart zygote")
-        // rather than a full cold device reboot ("adb reboot") for three critical reasons:
-        //
-        // 1. LATENCY: A full emulator/device kernel cold reboot on cloud presubmit pools
-        //    (like Treehugger) takes 1.5 to 3 minutes. A soft Zygote reboot takes only 10 to 15
-        //    seconds, achieving a >90% execution speedup crucial for developer productivity.
-        // 2. MINIMAL VIABLE ACTION: The target goal of this compilation phase is strictly
-        //    to discard the active class loader inside system_server and force the userspace JVM
-        //    to map in the newly AOT-compiled system server dex/oat files generated by
-        //    'odrefresh'. Restoring Zygote is entirely sufficient to reload the classloader;
-        //    cold-booting kernel-level drivers or native Unix daemons is entirely redundant.
-        // 3. ADB ROBUSTNESS: Cold reboots tear down remote guest virtual USB/ADB interfaces.
-        //    Establishing new ADB connections under heavily loaded cloud VMs is a frequent
-        //    source of flaky "DeviceNotAvailableException" errors. Soft reboots preserve the
-        //    guest OS kernel and 'adbd', ensuring highly stable test execution.
         device.executeShellCommand("su root setprop dev.bootcomplete 0");
         device.executeShellCommand("su root setprop ctl.restart zygote");
 
-        // RATIONALE FOR SYSTEM READINESS POLLING:
-        // TradeFed's built-in "device.waitForBootComplete()" queries the device's AOSP boot
-        // property ("sys.boot_completed").
-        //
-        // Because we soft rebooted Zygote, the Linux kernel stayed alive and "sys.boot_completed"
-        // remains at '1' from the initial boot. Under typical rules, "waitForBootComplete" would
-        // return instantly without waiting for the new userspace JVM runtime to actually start.
-        // Setting "dev.bootcomplete" to '0' acts as a custom wait target for older platforms,
-        // but we must implement a deterministic wait to ensure system_server has finished booting.
         boolean success = device.waitForBootComplete(TimeUnit.MINUTES.toMillis(3));
         assertWithMessage("Soft reboot didn't complete in 3m").that(success).isTrue();
 
-        // RATIONALE FOR OPTION B POLLING (Package Manager):
-        // Static sleeps (e.g. sleep(10000)) are a known anti-pattern; they waste
-        // time on fast systems and cause flaky failures on slowed systems under
-        // peak CPU contention.
-        //
-        // We poll system readiness using "pm path com.android.shell" to query the
-        // PackageManagerService (PMS). We choose this rather than broad "dumpsys
-        // package" or "dumpsys activity" checks to:
-        //
-        // 1. AVOID LARGE I/O OVERHEAD: Dumpsys commands print megabytes of text,
-        //    wasting guest/host I/O when polled frequently in a loop. PMS "path"
-        //    commands are extremely lightweight.
-        // 2. GENERAL RELIABILITY: PackageManagerService is the core database of
-        //    system_server. Nearly all background services rely on PMS for
-        //    permission, component, and package resolution during late boot phases.
-        //    If PMS binder IPC is responsive and successfully resolves the Shell
-        //    package path, it is a highly general indicator that the entire
-        //    SystemServer binder bus has settled and is ready to handle requests.
         boolean servicesReady = false;
         for (int i = 0; i < 30; i++) {
             String output = device.executeShellCommand("pm path com.android.shell");
@@ -1078,7 +714,6 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
                 .that(servicesReady)
                 .isTrue();
     }
-
 
     @AfterClassWithInfo
     public static void afterClassWithInfo(TestInformation testInfo) throws Exception {
@@ -1128,84 +763,7 @@ public class UprobeStatsTest extends BaseHostJUnit4Test {
         return uid;
     }
 
-    private void genericInstrumentationTest(
-            String config,
-            String action,
-            UprobeStatsBpfProgram bpfProgram,
-            UprobeStatsBpfMapPath bpfMapPath,
-            ExpectedValues expectedValues)
-            throws Exception {
-        getDevice().executeShellCommand(
-                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
-
-        try (AutoCloseable a =
-                DeviceUtils.withActivity(
-                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
-
-            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    config,
-                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
-
-            mUprobeStatsTestRule.waitForBpfAttachment(bpfProgram);
-
-            StringBuilder command =
-                    new StringBuilder("am start -n ")
-                            .append(TEST_APK_COMPONENT_NAME)
-                            .append(" -e action ")
-                            .append(action);
-            if (expectedValues != null) {
-                command.append(" --ei ")
-                        .append(EXTRA_INT_VAL)
-                        .append(" ")
-                        .append(expectedValues.intVal)
-                        .append(" --ez ")
-                        .append(EXTRA_BOOL_VAL)
-                        .append(" ")
-                        .append(expectedValues.boolVal)
-                        .append(" --el ")
-                        .append(EXTRA_LONG_VAL)
-                        .append(" ")
-                        .append(expectedValues.longVal);
-            }
-
-            getDevice().executeShellCommand(command.toString());
-
-            if (expectedValues != null) {
-                // See if the atom made it
-                mUprobeStatsTestRule.waitForExtensionAtom(
-                        UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                        atom ->
-                                atom.getFirstField()
-                                                == Integer.toUnsignedLong(expectedValues.intVal)
-                                        && atom.getSecondField() == (expectedValues.boolVal ? 1 : 0)
-                                        && atom.getThirdField() == expectedValues.longVal);
-            }
-
-            mUprobeStatsTestRule.assertSelfMetricsReported(
-                    bpfProgram,
-                    bpfMapPath,
-                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
-        }
-    }
-
     private boolean isLibbpfEnabled() throws Exception {
-        // We use the presence of Binder.bpf as a proxy to determine if the device
-        // was built with RELEASE_UPROBESTATS_LIBBPF=true. This is a temporary
-        // workaround until all BPFs are migrated and the flag is removed.
-        return getDevice()
-                .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/Binder.bpf");
-    }
-
-    private static final class ExpectedValues {
-        final int intVal;
-        final boolean boolVal;
-        final long longVal;
-
-        ExpectedValues(int intVal, boolean boolVal, long longVal) {
-            this.intVal = intVal;
-            this.boolVal = boolVal;
-            this.longVal = longVal;
-        }
+        return mUprobeStatsTestRule.isLibbpfEnabled();
     }
 }
