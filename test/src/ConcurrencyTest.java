@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @RunWith(DeviceJUnit4ClassRunner.class)
-public class UprobeStatsConcurrencyTest extends BaseHostJUnit4Test {
+public class ConcurrencyTest extends BaseHostJUnit4Test {
 
     // We choose two arbitrary configs to test baseline concurrency.
     // These can be any valid configs from the res/ directory.

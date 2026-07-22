@@ -27,8 +27,9 @@ java_test_host {
     name: "uprobestats-test",
     defaults: ["uprobestats-test-defaults"],
     srcs: [
-        "src/UprobeStatsTest.java",
-        "src/UprobeStatsConcurrencyTest.java",
+        "src/UseCaseTest.java",
+        "src/GenericInstrumentationTest.java",
+        "src/ConcurrencyTest.java",
     ],
     libs: ["compatibility-host-util"],
     static_libs: [
