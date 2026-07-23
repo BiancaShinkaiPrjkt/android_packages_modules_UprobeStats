@@ -25,7 +25,6 @@ use libc::{S_IRGRP, S_IRUSR, S_IRWXG, S_IRWXU, S_IWGRP, S_IWUSR};
 use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError, debug, error, info};
 use nix::fcntl::{F_GETFD, F_SETFD, FdFlag, fcntl};
 use nix::unistd::execve;
-use rustutils::android::system_properties;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
@@ -165,10 +164,6 @@ fn get_file_vec() -> Vec<BpfFileDesc> {
         BpfFileDesc { filename: "NfcTransceive.bpf", maps: &[], progs: &[] },
         BpfFileDesc { filename: "ProcessManagement.bpf", maps: &[], progs: &[] },
     ];
-
-    if system_properties::read_bool("ro.debuggable", false).unwrap_or(false) {
-        files.push(BpfFileDesc { filename: "ArtTest.bpf", maps: &[], progs: &[] });
-    }
 
     if flags::generic_instrumentation() {
         files.push(BpfFileDesc { filename: "GenericInstrumentationV2.bpf", maps: &[], progs: &[] });

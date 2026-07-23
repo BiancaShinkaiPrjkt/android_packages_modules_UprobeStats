@@ -21,10 +21,6 @@ macro_rules! bpf_sysfs_file {
 bpf_sysfs_file!(prog_Accessibility_uprobe_grant_runtime_permission);
 bpf_sysfs_file!(prog_Accessibility_uprobe_dispatch_gesture);
 bpf_sysfs_file!(prog_Accessibility_uprobe_perform_global_action);
-#[cfg(feature = "art-test")]
-bpf_sysfs_file!(prog_ArtTest_uprobe_update_device_idle_temp_allowlist);
-#[cfg(feature = "art-test")]
-bpf_sysfs_file!(prog_ArtTest_uprobe_start_activity_as_user);
 bpf_sysfs_file!(prog_Binder_uprobe_exec_transact_internal);
 bpf_sysfs_file!(prog_BitmapAllocation_uprobe_bitmap_creation_for_snapshot);
 bpf_sysfs_file!(prog_BitmapAllocation_uprobe_apply_free_function);
@@ -43,10 +39,6 @@ bpf_sysfs_file!(prog_ProcessManagement_uprobe_set_uid_temp_allowlist_state);
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_update_device_idle_temp_allowlist);
 
 bpf_sysfs_file!(map_Accessibility_output_buf);
-#[cfg(feature = "art-test")]
-bpf_sysfs_file!(map_ArtTest_output_buf_aot);
-#[cfg(feature = "art-test")]
-bpf_sysfs_file!(map_ArtTest_output_buf_jit);
 bpf_sysfs_file!(map_Binder_output_buf);
 bpf_sysfs_file!(map_BitmapAllocation_output);
 bpf_sysfs_file!(map_DisruptiveApp_BindServiceLocked_output_buf);
@@ -78,13 +70,6 @@ pub enum BpfProgram {
     AccessibilityDispatchGesture,
     /// Tracks performing global actions for accessibility.
     AccessibilityPerformGlobalAction,
-    /// ArtTest.c
-    /// Art test for update device idle temp allowlist.
-    #[cfg(feature = "art-test")]
-    ArtTestUpdateDeviceIdleTempAllowlist,
-    /// Art test for start activity as user.
-    #[cfg(feature = "art-test")]
-    ArtTestStartActivityAsUser,
     /// Binder.c
     /// Tracks internal binder transaction execution.
     BinderExecTransactInternal,
@@ -137,12 +122,6 @@ impl BpfProgram {
             Self::AccessibilityDispatchGesture => PROG_ACCESSIBILITY_UPROBE_DISPATCH_GESTURE_PATH,
             Self::AccessibilityPerformGlobalAction => {
                 PROG_ACCESSIBILITY_UPROBE_PERFORM_GLOBAL_ACTION_PATH
-            }
-            #[cfg(feature = "art-test")]
-            Self::ArtTestStartActivityAsUser => PROG_ART_TEST_UPROBE_START_ACTIVITY_AS_USER_PATH,
-            #[cfg(feature = "art-test")]
-            Self::ArtTestUpdateDeviceIdleTempAllowlist => {
-                PROG_ART_TEST_UPROBE_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_PATH
             }
             Self::BinderExecTransactInternal => PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL_PATH,
             Self::BitmapAllocationBitmapCreationForSnapshot => {
@@ -203,14 +182,6 @@ impl BpfProgram {
             PROG_ACCESSIBILITY_UPROBE_PERFORM_GLOBAL_ACTION_FILENAME => {
                 Self::AccessibilityPerformGlobalAction
             }
-            #[cfg(feature = "art-test")]
-            PROG_ART_TEST_UPROBE_UPDATE_DEVICE_IDLE_TEMP_ALLOWLIST_FILENAME => {
-                Self::ArtTestUpdateDeviceIdleTempAllowlist
-            }
-            #[cfg(feature = "art-test")]
-            PROG_ART_TEST_UPROBE_START_ACTIVITY_AS_USER_FILENAME => {
-                Self::ArtTestStartActivityAsUser
-            }
             PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL_FILENAME => Self::BinderExecTransactInternal,
             PROG_BITMAP_ALLOCATION_UPROBE_BITMAP_CREATION_FOR_SNAPSHOT_FILENAME => {
                 Self::BitmapAllocationBitmapCreationForSnapshot
@@ -265,12 +236,6 @@ impl BpfProgram {
 pub enum BpfMap {
     /// Ring buffer for accessibility events.
     AccessibilityOutputBuf,
-    /// AOT-specific test map for ART.
-    #[cfg(feature = "art-test")]
-    ArtTestOutputBufAot,
-    /// JIT-specific test map for ART.
-    #[cfg(feature = "art-test")]
-    ArtTestOutputBufJit,
     /// Ring buffer for binder transaction events.
     BinderOutputBuf,
     /// Ring buffer for bitmap allocation events.
@@ -301,10 +266,6 @@ impl BpfMap {
     pub fn path(&self) -> &'static str {
         match self {
             Self::AccessibilityOutputBuf => MAP_ACCESSIBILITY_OUTPUT_BUF_PATH,
-            #[cfg(feature = "art-test")]
-            Self::ArtTestOutputBufAot => MAP_ART_TEST_OUTPUT_BUF_AOT_PATH,
-            #[cfg(feature = "art-test")]
-            Self::ArtTestOutputBufJit => MAP_ART_TEST_OUTPUT_BUF_JIT_PATH,
             Self::BinderOutputBuf => MAP_BINDER_OUTPUT_BUF_PATH,
             Self::BitmapAllocationOutput => MAP_BITMAP_ALLOCATION_OUTPUT_PATH,
             Self::DisruptiveAppBindServiceLockedOutputBuf => {
@@ -338,10 +299,6 @@ impl BpfMap {
     pub fn from_filename(filename: &str) -> Result<Self> {
         Ok(match filename {
             MAP_ACCESSIBILITY_OUTPUT_BUF_FILENAME => Self::AccessibilityOutputBuf,
-            #[cfg(feature = "art-test")]
-            MAP_ART_TEST_OUTPUT_BUF_AOT_FILENAME => Self::ArtTestOutputBufAot,
-            #[cfg(feature = "art-test")]
-            MAP_ART_TEST_OUTPUT_BUF_JIT_FILENAME => Self::ArtTestOutputBufJit,
             MAP_BINDER_OUTPUT_BUF_FILENAME => Self::BinderOutputBuf,
             MAP_BITMAP_ALLOCATION_OUTPUT_FILENAME => Self::BitmapAllocationOutput,
             MAP_DISRUPTIVE_APP_BIND_SERVICE_LOCKED_OUTPUT_BUF_FILENAME => {

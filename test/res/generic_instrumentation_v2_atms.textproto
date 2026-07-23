@@ -3,7 +3,7 @@
 
 tasks {
   probe_configs {
-    bpf_name: "prog_ArtTest_uprobe_start_activity_as_user"
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_call_detail"
     fully_qualified_class_name: "com.android.server.wm.ActivityTaskManagerService"
     method_name: "startActivityAsUser"
     fully_qualified_parameters: [
@@ -22,10 +22,21 @@ tasks {
       "boolean"
     ]
   }
-  bpf_maps: "map_ArtTest_output_buf_jit"
+  bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
   target_process_name: "system_server"
-  duration_seconds: 20
-  statsd_logging_config {
-    atom_id: 915
+  duration_seconds: 5
+  instrumentation_config {
+    argument_configs {
+      parameter_index: 1 # String callingPackage
+      atom_field_index: 1 # package_name string field of atom 1018
+      java_object_config {
+        value_type: VALUE_TYPE_STRING
+      }
+    }
+    delivery_config {
+      statsd_config {
+        atom_id: 1018 # SetComponentEnabledSettingReported
+      }
+    }
   }
 }

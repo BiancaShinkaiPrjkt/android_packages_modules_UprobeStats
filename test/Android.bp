@@ -52,20 +52,6 @@ java_test_host {
 }
 
 java_test_host {
-    name: "uprobestats-art-test",
-    defaults: ["uprobestats-test-defaults"],
-    srcs: ["src/ArtTest.java"],
-    libs: ["compatibility-host-util"],
-    static_libs: [
-        "flag-junit-host",
-        "art-aconfig-rw-flags-java-lib-test",
-    ],
-    test_suites: ["general-tests"],
-    device_common_data: [":DisruptiveTestApp"],
-    test_config: "AndroidTestArt.xml",
-}
-
-java_test_host {
     name: "uprobestats-manual-test",
     defaults: ["uprobestats-test-defaults"],
     srcs: ["src/UprobeStatsManualTest.java"],

@@ -43,13 +43,6 @@ bpf {
 }
 
 bpf {
-    name: "ArtTest.o",
-    srcs: ["ArtTest.c"],
-    include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],
-    sub_dir: "uprobestats",
-}
-
-bpf {
     name: "Accessibility.o",
     srcs: ["Accessibility.c"],
     include_dirs: ["packages/modules/UprobeStats/bpf/headers/include"],

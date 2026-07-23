@@ -42,6 +42,10 @@ public class InstrumentationTestActivity extends Activity {
             "com.android.uprobestats.testapk.TRIGGER_STRINGS";
     public static final String ACTION_TRIGGER_ARRAYS =
             "com.android.uprobestats.testapk.TRIGGER_ARRAYS";
+    public static final String ACTION_TRIGGER_STACK_SPILLED =
+            "com.android.uprobestats.testapk.TRIGGER_STACK_SPILLED";
+    public static final String ACTION_TRIGGER_STACK_SPILLED_ARRAY =
+            "com.android.uprobestats.testapk.TRIGGER_STACK_SPILLED_ARRAY";
     public static final String EXTRA_INT_VAL = "intVal";
     public static final String EXTRA_BOOL_VAL = "boolVal";
     public static final String EXTRA_LONG_VAL = "longVal";
@@ -159,6 +163,27 @@ public class InstrumentationTestActivity extends Activity {
                                 + (arrayVal != null ? arrayVal.length : "null"));
                 testArrayArg(1, 2L, 3, "dummy", arrayVal);
                 break;
+            case ACTION_TRIGGER_STACK_SPILLED:
+                int stackInt = intent.getIntExtra(EXTRA_INT_VAL, 0);
+                String stackStr = intent.getStringExtra(EXTRA_STRING_VAL);
+                Log.i(
+                        TAG,
+                        "Triggering stack spilled method with stackInt: "
+                                + stackInt
+                                + " stackStr: "
+                                + stackStr);
+                testStackSpilledArgs(1, 2, 3, 4, 5, 6, 7, stackInt, stackStr);
+                break;
+            case ACTION_TRIGGER_STACK_SPILLED_ARRAY:
+                String arrayHexStr = intent.getStringExtra(EXTRA_ARRAY_VAL);
+                byte[] stackArrayVal =
+                        arrayHexStr != null ? hexStringToByteArray(arrayHexStr) : null;
+                Log.i(
+                        TAG,
+                        "Triggering stack spilled array method with length: "
+                                + (stackArrayVal != null ? stackArrayVal.length : "null"));
+                testStackSpilledArray(1, 2, 3, 4, 5, 6, stackArrayVal);
+                break;
             default:
                 throw new IllegalArgumentException("Unknown action: " + actionToTake);
         }
@@ -186,6 +211,32 @@ public class InstrumentationTestActivity extends Activity {
 
     public void testArrayArg(int f1, long f2, int f3, String f4, byte[] f5) {
         Log.i(TAG, "testArrayArg called with length " + (f5 != null ? f5.length : "null"));
+    }
+
+    public void testStackSpilledArgs(
+            int p1, int p2, int p3, int p4, int p5, int p6, int p7, int stackInt, String stackStr) {
+        Log.i(
+                TAG,
+                "testStackSpilledArgs called with p1-p7="
+                        + p1
+                        + ".."
+                        + p7
+                        + " stackInt="
+                        + stackInt
+                        + " stackStr="
+                        + stackStr);
+    }
+
+    public void testStackSpilledArray(
+            int p1, int p2, int p3, int p4, int p5, int p6, byte[] stackArray) {
+        Log.i(
+                TAG,
+                "testStackSpilledArray called with p1-p6="
+                        + p1
+                        + ".."
+                        + p6
+                        + " stackArray length="
+                        + (stackArray != null ? stackArray.length : "null"));
     }
 
     private static byte[] hexStringToByteArray(String s) {
