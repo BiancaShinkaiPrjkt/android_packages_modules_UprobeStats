@@ -645,8 +645,8 @@ public class UseCaseTest extends BaseHostJUnit4Test {
         DeviceUtils.turnScreenOn(getDevice());
         triggerWakelockAbuse(action);
 
-        // Wait until the uprobestats process exits (duration is 30s in config)
-        mUprobeStatsTestRule.waitForUprobeStatsExit(40, TimeUnit.SECONDS);
+        // Wait until the uprobestats process exits (duration is 20s in config)
+        mUprobeStatsTestRule.waitForUprobeStatsExit(35, TimeUnit.SECONDS);
 
         // Release all locks at the end to clean up
         triggerWakelockAbuse("RELEASE_ALL");

@@ -63,9 +63,6 @@ fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::Bpf
         BpfProgram::NfcTransceiveBinderExecTransactInternal => {
             ProgNfcTransceiveBinderExecTransactInternal
         }
-        #[cfg(feature = "art-test")]
-        BpfProgram::ArtTestStartActivityAsUser
-        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
     }
 }
 
@@ -99,10 +96,6 @@ fn bpf_map_to_polled_enum(m: BpfMap) -> uprobe_stats_bpf_map_polled::MapPath {
             UprobeStatsBpfMapPathUnspecified
         }
         BpfMap::NfcTransceiveOutputBuf => BpfMapPathNfcTransceiveOutputBuf,
-        #[cfg(feature = "art-test")]
-        BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
-            UprobeStatsBpfMapPathUnspecified
-        }
     }
 }
 
@@ -153,9 +146,6 @@ fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram 
         BpfProgram::NfcTransceiveBinderExecTransactInternal => {
             ProgNfcTransceiveBinderExecTransactInternal
         }
-        #[cfg(feature = "art-test")]
-        BpfProgram::ArtTestStartActivityAsUser
-        | BpfProgram::ArtTestUpdateDeviceIdleTempAllowlist => UprobeStatsBpfProgramUnspecified,
     }
 }
 
@@ -189,10 +179,6 @@ fn bpf_map_to_internal_error_enum(m: BpfMap) -> MapPath {
             UprobeStatsBpfMapPathUnspecified
         }
         BpfMap::NfcTransceiveOutputBuf => BpfMapPathNfcTransceiveOutputBuf,
-        #[cfg(feature = "art-test")]
-        BpfMap::ArtTestOutputBufJit | BpfMap::ArtTestOutputBufAot => {
-            UprobeStatsBpfMapPathUnspecified
-        }
     }
 }
 

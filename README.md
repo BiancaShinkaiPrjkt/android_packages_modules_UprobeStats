@@ -123,7 +123,7 @@ Comprehensive testing infrastructure.
 *   `cts/`: Compatibility Test Suite (CTS) tests ensuring public APIs behave
     correctly.
 *   `res/`: Test configurations in `.textproto` format.
-*   `src/`: Host-side tests (`UprobeStatsTest.java`, `ArtTest.java`) that push
+*   `src/`: Host-side integration tests (`UseCaseTest.java`, `GenericInstrumentationTest.java`, `ConcurrencyTest.java`) that push
     configs and verify StatsD atoms.
 *   `*TestApp/`: Helper Android apps used as targets for instrumentation during
     tests.

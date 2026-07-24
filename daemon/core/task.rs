@@ -960,15 +960,15 @@ mod tests {
 
         let manager = std::sync::Arc::new(TaskManager::new());
         let mut task = create_test_task();
-        task.bpf_maps.insert(BpfMap::ArtTestOutputBufJit);
+        task.bpf_maps.insert(BpfMap::GenericInstrumentationCallDetailBuf);
         let mut task_interface = TestTaskInterface::default();
         let mut writer = TestAtomWriter::default();
 
         let poll_fn =
             move |_map: BpfMap, _task: &ResolvedTask, _duration: Duration| -> Result<()> {
                 Err(anyhow!(UprobeStatsError {
-                    bpf_program: Some(BpfProgram::ArtTestStartActivityAsUser),
-                    bpf_map: Some(BpfMap::ArtTestOutputBufJit),
+                    bpf_program: Some(BpfProgram::GenericInstrumentationCallDetail),
+                    bpf_map: Some(BpfMap::GenericInstrumentationCallDetailBuf),
                     kind: UprobeStatsErrorKind::BpfProgramError(42),
                 }))
             };
@@ -989,8 +989,8 @@ mod tests {
             } => {
                 assert_eq!(error_type, &UprobeStatsInternalErrorType::BpfProgramError);
                 assert_eq!(task_id, &123);
-                assert_eq!(bpf_program, &Some(BpfProgram::ArtTestStartActivityAsUser));
-                assert_eq!(bpf_map, &Some(BpfMap::ArtTestOutputBufJit));
+                assert_eq!(bpf_program, &Some(BpfProgram::GenericInstrumentationCallDetail));
+                assert_eq!(bpf_map, &Some(BpfMap::GenericInstrumentationCallDetailBuf));
                 assert_eq!(failure_point, &42);
             }
             _ => panic!("Expected UprobeStatsInternalError"),

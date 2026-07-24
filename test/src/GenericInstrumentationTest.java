@@ -37,7 +37,12 @@ import org.junit.Test;
 import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 
+import com.android.os.AtomsProto.Atom;
+
+import com.google.protobuf.Extension;
+
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 @RunWith(DeviceJUnit4ClassRunner.class)
 public class GenericInstrumentationTest extends BaseHostJUnit4Test {
@@ -56,6 +61,12 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             "generic_instrumentation_v2_strings.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_ARRAYS_CONFIG =
             "generic_instrumentation_v2_arrays.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_STACK_ARGS_CONFIG =
+            "generic_instrumentation_v2_stack_args.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_STACK_ARRAY_CONFIG =
+            "generic_instrumentation_v2_stack_array.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_ATMS_CONFIG =
+            "generic_instrumentation_v2_atms.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -81,6 +92,10 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             TEST_APK_PACKAGE_NAME + ".TRIGGER_STRINGS";
     private static final String ACTION_TRIGGER_ARRAYS =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_ARRAYS";
+    private static final String ACTION_TRIGGER_STACK_SPILLED =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STACK_SPILLED";
+    private static final String ACTION_TRIGGER_STACK_SPILLED_ARRAY =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STACK_SPILLED_ARRAY";
     private static final String EXTRA_INT_VAL = "intVal";
     private static final String EXTRA_BOOL_VAL = "boolVal";
     private static final String EXTRA_LONG_VAL = "longVal";
@@ -168,36 +183,58 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
 
     @Test
     @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
-    public void apkProcess_genericInstrumentation_v2_primitiveArgs() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+    public void apkProcess_genericInstrumentation_v2_primitiveArgs_aot() throws Exception {
+        runV2PrimitiveArgsTest(/* aot= */ true);
+    }
 
-        getDevice().executeShellCommand(
-                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_primitiveArgs_jit() throws Exception {
+        runV2PrimitiveArgsTest(/* aot= */ false);
+    }
+
+    private void prepareCompilationMode(boolean aot) throws Exception {
+        if (aot) {
+            assumeTrue(CpuFeatures.isArm64(getDevice()) || isLibbpfEnabled());
+            getDevice().executeShellCommand("pm compile -m speed -f " + TEST_APK_PACKAGE_NAME);
+        } else {
+            assumeTrue(CpuFeatures.isArm64(getDevice()));
+            getDevice().executeShellCommand("pm compile --reset " + TEST_APK_PACKAGE_NAME);
+        }
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+    }
+
+    private <T> void runV2Test(
+            boolean aot,
+            String configProto,
+            int atomFieldNumber,
+            Extension<Atom, T> extension,
+            String action,
+            String intentExtras,
+            Predicate<T> atomMatcher)
+            throws Exception {
+        prepareCompilationMode(aot);
 
         try (AutoCloseable a =
                 DeviceUtils.withActivity(
                         getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
 
             mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG,
-                    UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+                    getClass(), configProto, atomFieldNumber);
 
             mUprobeStatsTestRule.waitForBpfAttachment(
                     UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
 
-            String command = "am start -n " + TEST_APK_COMPONENT_NAME
-                    + " -e action " + ACTION_TRIGGER_PRIMITIVES
-                    + " --ei intVal 123 --ez boolVal true --el longVal 456";
+            String command =
+                    "am start -n "
+                            + TEST_APK_COMPONENT_NAME
+                            + " -e action "
+                            + action
+                            + " "
+                            + intentExtras;
             getDevice().executeShellCommand(command);
 
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                    atom ->
-                            atom.getFirstField() == 1L
-                                    && atom.getSecondField() == 123L
-                                    && atom.getThirdField() == 456L);
+            mUprobeStatsTestRule.waitForExtensionAtom(extension, atomMatcher);
 
             mUprobeStatsTestRule.assertSelfMetricsReported(
                     UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
@@ -206,79 +243,64 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
         }
     }
 
-    @Test
-    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
-    public void apkProcess_genericInstrumentation_strings() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
-
-        getDevice().executeShellCommand(
-                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
-
-        try (AutoCloseable a =
-                DeviceUtils.withActivity(
-                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
-
-            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    GENERIC_INSTRUMENTATION_V2_STRINGS_CONFIG,
-                    UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
-
-            mUprobeStatsTestRule.waitForBpfAttachment(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
-
-            String command = "am start -n " + TEST_APK_COMPONENT_NAME
-                    + " -e action " + ACTION_TRIGGER_STRINGS
-                    + " -e stringVal hello_uprobestats";
-            getDevice().executeShellCommand(command);
-
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
-                    atom ->
-                            atom.getPackageName().equals("hello_uprobestats"));
-
-            mUprobeStatsTestRule.assertSelfMetricsReported(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
-                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
-                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
-        }
+    private void runV2PrimitiveArgsTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG,
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                ACTION_TRIGGER_PRIMITIVES,
+                "--ei intVal 123 --ez boolVal true --el longVal 456",
+                atom ->
+                        atom.getFirstField() == 1L
+                                && atom.getSecondField() == 123L
+                                && atom.getThirdField() == 456L);
     }
 
     @Test
     @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
-    public void apkProcess_genericInstrumentation_arrays() throws Exception {
-        assumeTrue(CpuFeatures.isArm64(getDevice()));
-        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+    public void apkProcess_genericInstrumentation_v2_strings_aot() throws Exception {
+        runStringsTest(/* aot= */ true);
+    }
 
-        getDevice().executeShellCommand(
-                "pm compile -m speed-profile -f " + TEST_APK_PACKAGE_NAME);
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_strings_jit() throws Exception {
+        runStringsTest(/* aot= */ false);
+    }
 
-        try (AutoCloseable a =
-                DeviceUtils.withActivity(
-                        getDevice(), TEST_APK_PACKAGE_NAME, TEST_APK_ACTIVITY_NAME, null, null)) {
+    private void runStringsTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_STRINGS_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                ACTION_TRIGGER_STRINGS,
+                "-e stringVal hello_uprobestats",
+                atom -> atom.getPackageName().equals("hello_uprobestats"));
+    }
 
-            mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
-                    getClass(),
-                    GENERIC_INSTRUMENTATION_V2_ARRAYS_CONFIG,
-                    UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_arrays_aot() throws Exception {
+        runArraysTest(/* aot= */ true);
+    }
 
-            mUprobeStatsTestRule.waitForBpfAttachment(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_arrays_jit() throws Exception {
+        runArraysTest(/* aot= */ false);
+    }
 
-            String command = "am start -n " + TEST_APK_COMPONENT_NAME
-                    + " -e action " + ACTION_TRIGGER_ARRAYS
-                    + " -e arrayVal 41424344";
-            getDevice().executeShellCommand(command);
-
-            mUprobeStatsTestRule.waitForExtensionAtom(
-                    UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
-                    atom -> atom.getPackageName().equals("ABCD"));
-
-            mUprobeStatsTestRule.assertSelfMetricsReported(
-                    UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
-                    UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
-                    atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
-        }
+    private void runArraysTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_ARRAYS_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                ACTION_TRIGGER_ARRAYS,
+                "-e arrayVal 41424344",
+                atom -> atom.getPackageName().equals("ABCD"));
     }
 
     @Test
@@ -498,6 +520,83 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
                     bpfMapPath,
                     atom -> assertThat(atom.getEventsCount()).isEqualTo(1L));
         }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_stackSpilledArgs_aot() throws Exception {
+        runStackSpilledArgsTest(/* aot= */ true);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_stackSpilledArgs_jit() throws Exception {
+        runStackSpilledArgsTest(/* aot= */ false);
+    }
+
+    private void runStackSpilledArgsTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_STACK_ARGS_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                ACTION_TRIGGER_STACK_SPILLED,
+                "--ei intVal 999 -e stringVal stack_hello",
+                atom ->
+                        atom.getPackageName().equals("stack_hello")
+                                && atom.getNewState() == 999);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_stackSpilledArray_aot() throws Exception {
+        runStackSpilledArrayTest(/* aot= */ true);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_stackSpilledArray_jit() throws Exception {
+        runStackSpilledArrayTest(/* aot= */ false);
+    }
+
+    private void runStackSpilledArrayTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_STACK_ARRAY_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                ACTION_TRIGGER_STACK_SPILLED_ARRAY,
+                "-e arrayVal 58595A5B",
+                atom -> atom.getPackageName().equals("XYZ["));
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void framework_genericInstrumentation_v2_startActivityAsUser_jit() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+        assumeTrue(getDevice().getApiLevel() >= CINNAMON_BUN);
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                GENERIC_INSTRUMENTATION_V2_ATMS_CONFIG,
+                UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER);
+
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+        getDevice().executeShellCommand(
+                "am start -n com.android.uprobestats.disruptive/.TestActivity");
+
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
+                atom ->
+                        atom.getPackageName().equals("com.android.shell")
+                                || atom.getPackageName().equals("com.android.commands.am"));
+
+        mUprobeStatsTestRule.assertSelfMetricsReported(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
+                UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
+                atom -> assertThat(atom.getEventsCount()).isGreaterThan(0L));
     }
 
     private boolean isLibbpfEnabled() throws Exception {
