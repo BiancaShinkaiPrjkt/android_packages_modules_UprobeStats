@@ -214,28 +214,85 @@ impl TryFrom<method_config::AtomConfig> for AtomConfig {
     }
 }
 
-/// Wraps a config error with the task ID (for the majority case that we at least know the task ID)
+/// Detailed error types encountered during configuration parsing, validation, and probe resolution.
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    /// We were able to parse a single task from the config, but it failed validation.
-    #[error("Task {task_id}: {error}")]
-    TaskValidation {
-        /// The ID of the task that failed validation.
-        task_id: i64,
-        /// The error that occurred.
+    /// Failed to unmarshal raw protobuf bytes.
+    #[error("Failed to unmarshal raw config proto bytes: {error}")]
+    ProtoUnmarshal {
+        /// The underlying error.
+        #[source]
         error: anyhow::Error,
     },
-    /// We failed to parse the config from bytes, it didn't have a task, or some other unexpected error occurred.
-    #[error(transparent)]
-    Other(#[from] anyhow::Error),
+    /// A single task failed structural or field validation.
+    #[error("Task {task_id}: Configuration validation failed: {error}")]
+    ValidationFailed {
+        /// The ID of the task that failed validation.
+        task_id: i64,
+        /// The underlying validation error.
+        #[source]
+        error: anyhow::Error,
+    },
+    /// A task was rejected by security allowlist guardrails on a user build device.
+    #[error("Task {task_id}: Guardrail disallowed configuration on this device: {error}")]
+    GuardrailDisallowed {
+        /// The ID of the disallowed task.
+        task_id: i64,
+        /// The underlying guardrail rejection error.
+        #[source]
+        error: anyhow::Error,
+    },
+    /// A required feature flag for a BPF map or program is disabled.
+    #[error("Task {task_id}: Required feature flag disabled: {error}")]
+    FlagDisabled {
+        /// The ID of the task.
+        task_id: i64,
+        /// The disabled BPF program, if applicable.
+        bpf_program: Option<BpfProgram>,
+        /// The disabled BPF map, if applicable.
+        bpf_map: Option<BpfMap>,
+        /// The underlying flag error.
+        #[source]
+        error: anyhow::Error,
+    },
+    /// Failed to resolve the target process PID/UID.
+    #[error("Task {task_id}: Failed to resolve target process: {error}")]
+    ProcessResolution {
+        /// The ID of the task.
+        task_id: i64,
+        /// The underlying process resolution error.
+        #[source]
+        error: anyhow::Error,
+    },
+    /// Failed to resolve ART JIT/AOT method offsets for a probe.
+    #[error("Task {task_id}: Failed to resolve ART offsets for probe: {error}")]
+    OffsetResolution {
+        /// The ID of the task.
+        task_id: i64,
+        /// The BPF program associated with the probe.
+        bpf_program: Option<BpfProgram>,
+        /// The underlying offset resolution error.
+        #[source]
+        error: anyhow::Error,
+    },
 }
 
 impl ConfigError {
-    /// Returns the task ID if this error is for a specific task, -1 otherwise.
+    /// Returns the task ID if this error is for a specific task, None otherwise.
     pub fn task_id(&self) -> Option<i64> {
         match self {
-            ConfigError::TaskValidation { task_id, .. } => Some(*task_id),
-            ConfigError::Other(_) => None,
+            ConfigError::ProtoUnmarshal { .. } => None,
+            ConfigError::ValidationFailed { task_id, .. }
+            | ConfigError::GuardrailDisallowed { task_id, .. }
+            | ConfigError::FlagDisabled { task_id, .. }
+            | ConfigError::ProcessResolution { task_id, .. }
+            | ConfigError::OffsetResolution { task_id, .. } => {
+                if *task_id < 0 {
+                    None
+                } else {
+                    Some(*task_id)
+                }
+            }
         }
     }
 }
@@ -248,12 +305,13 @@ pub fn resolve_config(
     process_resolver: &impl ProcessResolver,
     offset_resolver: &impl OffsetResolver,
 ) -> Result<ResolvedTask, ConfigError> {
-    let config = read_config_from_bytes(config_bytes).map_err(ConfigError::Other)?;
+    let config = read_config_from_bytes(config_bytes)
+        .map_err(|e| ConfigError::ProtoUnmarshal { error: e })?;
     if config.tasks.len() != 1 {
-        return Err(ConfigError::Other(anyhow!(
-            "Config must have exactly one task, got {}",
-            config.tasks.len()
-        )));
+        return Err(ConfigError::ValidationFailed {
+            task_id: -1,
+            error: anyhow!("Config must have exactly one task, got {}", config.tasks.len()),
+        });
     }
 
     let task = &config.tasks[0];
@@ -262,17 +320,16 @@ pub fn resolve_config(
     // Check guardrails.
     // We assume offsets_api_enabled is true, as the daemon always uses the offsets API now.
     let is_allowed = guardrail::is_allowed(&config, is_user_build, true)
-        .map_err(|e| ConfigError::TaskValidation { task_id: id, error: e })?;
+        .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
 
     if !is_allowed {
-        return Err(ConfigError::TaskValidation {
+        return Err(ConfigError::GuardrailDisallowed {
             task_id: id,
             error: anyhow!("uprobestats probing config disallowed on this device"),
         });
     }
 
     resolve_single_task(task, id, process_resolver, offset_resolver)
-        .map_err(|e| ConfigError::TaskValidation { task_id: id, error: e })
 }
 
 /// Validates a single task proto and enriches it with the information needed to attach
@@ -282,33 +339,56 @@ fn resolve_single_task(
     id: i64,
     process_resolver: &impl ProcessResolver,
     offset_resolver: &impl OffsetResolver,
-) -> Result<ResolvedTask> {
+) -> Result<ResolvedTask, ConfigError> {
     if task.probe_configs.iter().any(|p| p.instrumentation_config.is_some())
         && !uprobestats_flags_rust::generic_instrumentation()
     {
-        bail!(
-            "generic_instrumentation flag is disabled, rejecting task with instrumentation_config"
-        );
+        return Err(ConfigError::FlagDisabled {
+            task_id: id,
+            bpf_program: None,
+            bpf_map: None,
+            error: anyhow!(
+                "generic_instrumentation flag is disabled, rejecting task with instrumentation_config"
+            ),
+        });
     }
 
-    let bpf_maps: Result<HashSet<BpfMap>> = task
+    let bpf_maps: Result<HashSet<BpfMap>, ConfigError> = task
         .bpf_maps
         .iter()
         .map(|bpf_map| {
-            let bpf_map = BpfMap::from_filename(bpf_map.as_str())?;
-            ensure!(is_bpf_map_enabled(&bpf_map), "{} is disabled by flag", bpf_map.path());
+            let bpf_map = BpfMap::from_filename(bpf_map.as_str())
+                .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
+            if !is_bpf_map_enabled(&bpf_map) {
+                return Err(ConfigError::FlagDisabled {
+                    task_id: id,
+                    bpf_program: None,
+                    bpf_map: Some(bpf_map),
+                    error: anyhow!("{} is disabled by flag", bpf_map.path()),
+                });
+            }
             Ok(bpf_map)
         })
         .collect();
 
     let bpf_maps = bpf_maps?;
 
-    let duration_seconds =
-        task.duration_seconds.ok_or_else(|| anyhow!("Task duration is required"))?;
+    let duration_seconds = task.duration_seconds.ok_or_else(|| ConfigError::ValidationFailed {
+        task_id: id,
+        error: anyhow!("Task duration is required"),
+    })?;
     if duration_seconds <= 0 {
-        return Err(anyhow!("Task duration must be greater than 0"));
+        return Err(ConfigError::ValidationFailed {
+            task_id: id,
+            error: anyhow!("Task duration must be greater than 0"),
+        });
     }
-    let duration = Duration::from_secs(duration_seconds.try_into()?);
+    let duration = Duration::from_secs(duration_seconds.try_into().map_err(
+        |e: std::num::TryFromIntError| ConfigError::ValidationFailed {
+            task_id: id,
+            error: e.into(),
+        },
+    )?);
 
     let statsd_logging_config = task.statsd_logging_config.clone().into_option();
 
@@ -317,14 +397,16 @@ fn resolve_single_task(
         .unwrap_or(TargetProcessSelection::UNKNOWN.into())
         .enum_value_or_default();
 
-    let resolved_process = process_resolver.resolve_process(
-        task.target_process_name.as_deref(), // Pass optional process name
-        target_process_selection,
-        duration,
-    )?;
+    let resolved_process = process_resolver
+        .resolve_process(
+            task.target_process_name.as_deref(), // Pass optional process name
+            target_process_selection,
+            duration,
+        )
+        .map_err(|e| ConfigError::ProcessResolution { task_id: id, error: e })?;
 
     let resolved_probes =
-        resolve_probes(task.probe_configs.clone(), &resolved_process, offset_resolver)?;
+        resolve_probes(task.probe_configs.clone(), id, &resolved_process, offset_resolver)?;
 
     Ok(ResolvedTask {
         id,
@@ -338,26 +420,47 @@ fn resolve_single_task(
 
 fn resolve_probes(
     probe_configs: Vec<ProbeConfig>,
+    id: i64,
     resolved_process: &ResolvedProcess,
     resolver: &impl OffsetResolver,
-) -> Result<Vec<ResolvedProbe>> {
-    let arch = get_current_arch()?;
+) -> Result<Vec<ResolvedProbe>, ConfigError> {
+    let arch =
+        get_current_arch().map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
     probe_configs
         .into_iter()
         .map(|probe| {
             let bpf_name =
-                probe.bpf_name.as_ref().ok_or_else(|| anyhow!("bpf_name is required"))?;
-            let bpf_program = BpfProgram::from_filename(bpf_name.as_str())?;
-            ensure!(is_bpf_program_enabled(&bpf_program), "{} is disabled by flag", bpf_name);
+                probe.bpf_name.as_ref().ok_or_else(|| ConfigError::ValidationFailed {
+                    task_id: id,
+                    error: anyhow!("bpf_name is required"),
+                })?;
+            let bpf_program = BpfProgram::from_filename(bpf_name.as_str())
+                .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
+            if !is_bpf_program_enabled(&bpf_program) {
+                return Err(ConfigError::FlagDisabled {
+                    task_id: id,
+                    bpf_program: Some(bpf_program),
+                    bpf_map: None,
+                    error: anyhow!("{} is disabled by flag", bpf_name),
+                });
+            }
 
-            let binder_transaction_filters = resolve_binder_transaction_filters(&probe, bpf_name)?;
+            let binder_transaction_filters =
+                resolve_binder_transaction_filters(&probe, bpf_name)
+                    .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
 
-            let fully_qualified_class_name = probe
-                .fully_qualified_class_name
-                .clone()
-                .ok_or_else(|| anyhow!("fully_qualified_class_name is required"))?;
+            let fully_qualified_class_name =
+                probe.fully_qualified_class_name.clone().ok_or_else(|| {
+                    ConfigError::ValidationFailed {
+                        task_id: id,
+                        error: anyhow!("fully_qualified_class_name is required"),
+                    }
+                })?;
             let method_name =
-                probe.method_name.clone().ok_or_else(|| anyhow!("method_name is required"))?;
+                probe.method_name.clone().ok_or_else(|| ConfigError::ValidationFailed {
+                    task_id: id,
+                    error: anyhow!("method_name is required"),
+                })?;
             let fully_qualified_parameters = probe.fully_qualified_parameters.clone();
             let method_descriptor = MethodDescriptor {
                 fully_qualified_class_name,
@@ -365,19 +468,29 @@ fn resolve_probes(
                 fully_qualified_parameters,
             };
 
-            let offsets = resolver.resolve_offsets(resolved_process, &method_descriptor)?;
-            let offsets = offsets.ok_or_else(|| {
-                anyhow!(
+            let offsets =
+                resolver.resolve_offsets(resolved_process, &method_descriptor).map_err(|e| {
+                    ConfigError::OffsetResolution {
+                        task_id: id,
+                        bpf_program: Some(bpf_program),
+                        error: e,
+                    }
+                })?;
+            let offsets = offsets.ok_or_else(|| ConfigError::OffsetResolution {
+                task_id: id,
+                bpf_program: Some(bpf_program),
+                error: anyhow!(
                     "Failed to get offsets for class: {}, method: {}, params: {:?}",
                     method_descriptor.fully_qualified_class_name,
                     method_descriptor.method_name,
                     method_descriptor.fully_qualified_parameters
-                )
+                ),
             })?;
 
             let is_static = probe.is_static.unwrap_or(false);
             let resolved_arguments = if let Some(config) = probe.instrumentation_config.as_ref() {
-                resolve_instrumentation_config(config, &method_descriptor, is_static, arch)?
+                resolve_instrumentation_config(config, &method_descriptor, is_static, arch)
+                    .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?
             } else {
                 Vec::new()
             };
@@ -396,7 +509,7 @@ fn resolve_probes(
                 generic_delivery_config,
             })
         })
-        .collect::<Result<Vec<_>>>()
+        .collect::<Result<Vec<_>, ConfigError>>()
 }
 
 const BINDER_BPF_PROGRAM_NAME: &str = "prog_Binder_uprobe_exec_transact_internal";
@@ -884,15 +997,15 @@ mod tests {
         );
     }
 
-    fn resolve_task_simple(task: &Task) -> Result<ResolvedTask> {
+    fn resolve_task_simple(task: &Task) -> Result<ResolvedTask, ConfigError> {
         resolve_single_task(task, 0, &MockProcessResolver::success(), &MockOffsetResolver::none())
     }
 
     fn resolve_probes_simple(
         probes: Vec<ProbeConfig>,
         resolver: &impl OffsetResolver,
-    ) -> Result<Vec<ResolvedProbe>> {
-        resolve_probes(probes, &default_resolved_process(), resolver)
+    ) -> Result<Vec<ResolvedProbe>, ConfigError> {
+        resolve_probes(probes, 0, &default_resolved_process(), resolver)
     }
 
     struct MockProcessResolver {
@@ -1679,5 +1792,122 @@ mod tests {
         assert_eq!(result.resolved_probes[0].resolved_arguments.len(), 1);
         let arg = &result.resolved_probes[0].resolved_arguments[0];
         assert_eq!(arg.bpf_instruction.value_type, ValueType::VALUE_TYPE_ARRAY);
+    }
+
+    #[test]
+    fn test_error_variant_proto_unmarshal() {
+        let err = resolve_config(
+            &[0xff, 0xff],
+            false,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ConfigError::ProtoUnmarshal { .. }),
+            "Expected ProtoUnmarshal, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), None);
+    }
+
+    #[test]
+    fn test_error_variant_validation_failed() {
+        let err = resolve_task_simple(&Task::new()).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::ValidationFailed { task_id: 0, .. }),
+            "Expected ValidationFailed, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), Some(0));
+    }
+
+    #[test]
+    fn test_error_variant_guardrail_disallowed() {
+        let mut config = UprobestatsConfig::new();
+        let mut task = make_task(10);
+        task.probe_configs = vec![make_probe(
+            "prog_GenericInstrumentation_uprobe_call_detail",
+            "com.android.server.am.DisallowedClass",
+            "doWork",
+        )];
+        config.tasks = vec![task];
+        let err = resolve_config(
+            &config.write_to_bytes().unwrap(),
+            true,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ConfigError::GuardrailDisallowed { task_id: 0, .. }),
+            "Expected GuardrailDisallowed, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), Some(0));
+    }
+
+    #[test]
+    fn test_error_variant_flag_disabled() {
+        let was_enabled = uprobestats_flags_rust::generic_instrumentation();
+        uprobestats_flags_rust::set_generic_instrumentation(false);
+        let mut task = make_task(10);
+        task.probe_configs.push(default_probe());
+        task.probe_configs[0].instrumentation_config =
+            Some(make_instrumentation_config_with_statsd()).into();
+        let err = resolve_single_task(
+            &task,
+            5,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+        uprobestats_flags_rust::set_generic_instrumentation(was_enabled);
+        assert!(
+            matches!(err, ConfigError::FlagDisabled { task_id: 5, .. }),
+            "Expected FlagDisabled, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), Some(5));
+    }
+
+    #[test]
+    fn test_error_variant_process_resolution() {
+        struct FailingProcessResolver;
+        impl ProcessResolver for FailingProcessResolver {
+            fn resolve_process(
+                &self,
+                _process_name: Option<&str>,
+                _target_process_selection: TargetProcessSelection,
+                _timeout: Duration,
+            ) -> Result<ResolvedProcess> {
+                Err(anyhow!("simulated process resolution failure"))
+            }
+        }
+        let err = resolve_single_task(
+            &make_task(10),
+            10,
+            &FailingProcessResolver,
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ConfigError::ProcessResolution { task_id: 10, .. }),
+            "Expected ProcessResolution, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), Some(10));
+    }
+
+    #[test]
+    fn test_error_variant_offset_resolution() {
+        let err =
+            resolve_probes_simple(vec![default_probe()], &MockOffsetResolver::none()).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::OffsetResolution { task_id: 0, bpf_program: Some(_), .. }),
+            "Expected OffsetResolution, got {:?}",
+            err
+        );
+        assert_eq!(err.task_id(), Some(0));
     }
 }

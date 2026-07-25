@@ -125,14 +125,38 @@ pub fn resolve_config(config_bytes: &[u8]) -> Result<ResolvedTask, ConfigError> 
         &OffsetResolverImpl {},
     )
     .inspect_err(|e| {
-        CodegenAtomWriter::default().write(
-            InternalErrorBuilder::new(
-                UprobeStatsInternalErrorType::ConfigParseFailed,
-                // `None` means the error was not for a specific task. Write -1 to signify that.
-                e.task_id().unwrap_or(-1),
-            )
-            .build(),
-        );
+        let (error_type, task_id, bpf_prog, bpf_map) = match e {
+            ConfigError::ProtoUnmarshal { .. } => {
+                (UprobeStatsInternalErrorType::ConfigProtoUnmarshalFailed, -1, None, None)
+            }
+            ConfigError::ValidationFailed { task_id, .. } => {
+                (UprobeStatsInternalErrorType::ConfigValidationFailed, *task_id, None, None)
+            }
+            ConfigError::GuardrailDisallowed { task_id, .. } => {
+                (UprobeStatsInternalErrorType::ConfigGuardrailDisallowed, *task_id, None, None)
+            }
+            ConfigError::FlagDisabled { task_id, bpf_program, bpf_map, .. } => {
+                (UprobeStatsInternalErrorType::ConfigFlagDisabled, *task_id, *bpf_program, *bpf_map)
+            }
+            ConfigError::ProcessResolution { task_id, .. } => {
+                (UprobeStatsInternalErrorType::ConfigProcessResolutionFailed, *task_id, None, None)
+            }
+            ConfigError::OffsetResolution { task_id, bpf_program, .. } => (
+                UprobeStatsInternalErrorType::ConfigOffsetResolutionFailed,
+                *task_id,
+                *bpf_program,
+                None,
+            ),
+        };
+
+        let mut builder = InternalErrorBuilder::new(error_type, task_id);
+        if let Some(prog) = bpf_prog {
+            builder = builder.with_bpf_program(prog);
+        }
+        if let Some(map) = bpf_map {
+            builder = builder.with_bpf_map(map);
+        }
+        CodegenAtomWriter::default().write(builder.build());
     })
 }
 
