@@ -42,8 +42,6 @@ pub struct ResolvedTask {
     pub statsd_logging_config: Option<StatsdLoggingConfig>,
     /// The individual probes for the task.
     pub resolved_probes: Vec<ResolvedProbe>,
-    /// V2 delivery config (if applicable)
-    pub generic_delivery_config: Option<DeliveryConfig>,
 }
 
 /// Validated probe configuration + resolved offsets.
@@ -59,6 +57,8 @@ pub struct ResolvedProbe {
     pub binder_transaction_filters: HashMap<String, InterfaceConfig>,
     /// Resolved arguments in userspace representation
     pub resolved_arguments: Vec<ResolvedArgumentConfig>,
+    /// V2 delivery config (if applicable)
+    pub generic_delivery_config: Option<DeliveryConfig>,
 }
 
 /// Common delivery metadata shared across argument configurations.
@@ -283,7 +283,9 @@ fn resolve_single_task(
     process_resolver: &impl ProcessResolver,
     offset_resolver: &impl OffsetResolver,
 ) -> Result<ResolvedTask> {
-    if task.instrumentation_config.is_some() && !uprobestats_flags_rust::generic_instrumentation() {
+    if task.probe_configs.iter().any(|p| p.instrumentation_config.is_some())
+        && !uprobestats_flags_rust::generic_instrumentation()
+    {
         bail!(
             "generic_instrumentation flag is disabled, rejecting task with instrumentation_config"
         );
@@ -321,17 +323,8 @@ fn resolve_single_task(
         duration,
     )?;
 
-    let resolved_probes = resolve_probes(
-        task.probe_configs.clone(),
-        &resolved_process,
-        offset_resolver,
-        task.instrumentation_config.clone().into_option().as_ref(),
-    )?;
-
-    let generic_delivery_config = task
-        .instrumentation_config
-        .as_ref()
-        .and_then(|config| config.delivery_config.clone().into_option());
+    let resolved_probes =
+        resolve_probes(task.probe_configs.clone(), &resolved_process, offset_resolver)?;
 
     Ok(ResolvedTask {
         id,
@@ -340,7 +333,6 @@ fn resolve_single_task(
         bpf_maps,
         statsd_logging_config,
         resolved_probes,
-        generic_delivery_config,
     })
 }
 
@@ -348,7 +340,6 @@ fn resolve_probes(
     probe_configs: Vec<ProbeConfig>,
     resolved_process: &ResolvedProcess,
     resolver: &impl OffsetResolver,
-    instrumentation_config: Option<&InstrumentationConfig>,
 ) -> Result<Vec<ResolvedProbe>> {
     let arch = get_current_arch()?;
     probe_configs
@@ -384,11 +375,16 @@ fn resolve_probes(
                 )
             })?;
 
-            let resolved_arguments = if let Some(config) = instrumentation_config {
+            let resolved_arguments = if let Some(config) = probe.instrumentation_config.as_ref() {
                 resolve_instrumentation_config(config, &method_descriptor, arch)?
             } else {
                 Vec::new()
             };
+
+            let generic_delivery_config = probe
+                .instrumentation_config
+                .as_ref()
+                .and_then(|config| config.delivery_config.clone().into_option());
 
             Ok(ResolvedProbe {
                 method_descriptor,
@@ -396,6 +392,7 @@ fn resolve_probes(
                 bpf_program,
                 binder_transaction_filters,
                 resolved_arguments,
+                generic_delivery_config,
             })
         })
         .collect::<Result<Vec<_>>>()
@@ -890,7 +887,7 @@ mod tests {
         probes: Vec<ProbeConfig>,
         resolver: &impl OffsetResolver,
     ) -> Result<Vec<ResolvedProbe>> {
-        resolve_probes(probes, &default_resolved_process(), resolver, None)
+        resolve_probes(probes, &default_resolved_process(), resolver)
     }
 
     struct MockProcessResolver {
@@ -1290,7 +1287,7 @@ mod tests {
         arg2.set_parameter_index(1);
         arg2.set_atom_field_index(2);
         inst_config.argument_configs = vec![arg1, arg2];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
 
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
@@ -1339,7 +1336,7 @@ mod tests {
         arg1.java_object_config = Some(java_config).into();
 
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1369,7 +1366,7 @@ mod tests {
         arg1.set_atom_field_index(1);
 
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1403,7 +1400,7 @@ mod tests {
         arg1.java_object_config = Some(java_config).into();
 
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1439,7 +1436,7 @@ mod tests {
         let mut arg1 = ArgumentConfig::new();
         arg1.set_parameter_index(0);
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1475,7 +1472,7 @@ mod tests {
             configs.push(arg);
         }
         inst_config.argument_configs = configs;
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1517,7 +1514,7 @@ mod tests {
             configs.push(arg);
         }
         inst_config.argument_configs = configs;
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1552,7 +1549,7 @@ mod tests {
         arg1.set_parameter_index(8);
         arg1.set_atom_field_index(1);
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(
@@ -1637,7 +1634,7 @@ mod tests {
         arg1.set_parameter_index(0);
         arg1.set_atom_field_index(1);
         inst_config.argument_configs = vec![arg1];
-        task.instrumentation_config = Some(inst_config).into();
+        task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
 
         let result = resolve_single_task(

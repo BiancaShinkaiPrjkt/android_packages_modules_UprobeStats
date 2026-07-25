@@ -134,17 +134,13 @@ where
             );
         }
 
-        let Some(ref delivery_config) = task.generic_delivery_config else {
-            return Ok(());
+        let Some(probe) =
+            task.resolved_probes.iter().find(|p| p.offsets.method_identifier() == data.method_id)
+        else {
+            return Err(anyhow!("No matching probe found for method_id {}", data.method_id));
         };
 
-        // TODO(b/534332656): This unconditionally grabs `task.resolved_probes.first()`, causing argument
-        // slot misdecoding or invalid telemetry if a task has multiple probes attached and any probe other
-        // than the first one triggers. Once `method_id` is added to `GenericCallResult` and
-        // `generic_delivery_config` is moved to `ResolvedProbe`, replace `.first()` with exact method ID
-        // correlation:
-        // `let Some(probe) = task.resolved_probes.iter().find(|p| p.offsets.method_identifier() == data.method_id)`
-        let Some(probe) = task.resolved_probes.first() else {
+        let Some(ref delivery_config) = probe.generic_delivery_config else {
             return Ok(());
         };
 
@@ -316,7 +312,6 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: Some(statsd_logging_config),
-            generic_delivery_config: None,
         }
     }
 
@@ -328,7 +323,6 @@ mod test {
             resolved_probes: vec![],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: None,
         }
     }
 
@@ -462,14 +456,15 @@ mod test {
                         },
                     },
                 ],
+                generic_delivery_config: Some(delivery_config),
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: Some(delivery_config),
         };
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 0,
@@ -594,14 +589,15 @@ mod test {
                         },
                     },
                 ],
+                generic_delivery_config: Some(delivery_config),
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: Some(delivery_config),
         };
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
@@ -700,14 +696,15 @@ mod test {
                         field_offsets: [0; 3],
                     },
                 }],
+                generic_delivery_config: Some(delivery_config),
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: Some(delivery_config),
         };
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
@@ -822,14 +819,15 @@ mod test {
                         field_offsets: [0; 3],
                     },
                 }],
+                generic_delivery_config: Some(delivery_config),
             }],
             bpf_maps: HashSet::new(),
             statsd_logging_config: None,
-            generic_delivery_config: Some(delivery_config),
         };
 
         let mut data = GenericCallResult {
             pc: 0,
+            method_id: 0,
             error_code: 0,
             error_context: 0,
             calling_uid: 1000,
