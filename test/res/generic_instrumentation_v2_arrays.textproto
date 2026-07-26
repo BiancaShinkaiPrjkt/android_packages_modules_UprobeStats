@@ -9,7 +9,7 @@ tasks {
     fully_qualified_parameters: ["int", "long", "int", "java.lang.String", "[B"]
     instrumentation_config {
       argument_configs {
-        parameter_index: 4 # byte[]
+        parameter_index: 5 # byte[]
         atom_field_index: 1 # package_name
         java_object_config {
           value_type: VALUE_TYPE_ARRAY
