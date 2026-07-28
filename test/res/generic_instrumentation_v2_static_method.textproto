@@ -1,0 +1,34 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+  probe_configs {
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_call_detail"
+    fully_qualified_class_name: "com.android.uprobestats.testapk.InstrumentationTestActivity"
+    method_name: "testStaticArgs"
+    fully_qualified_parameters: ["int", "boolean", "long"]
+    is_static: true
+    instrumentation_config {
+      argument_configs {
+        parameter_index: 1 # int (1st parameter)
+        atom_field_index: 2
+      }
+      argument_configs {
+        parameter_index: 2 # boolean (2nd parameter)
+        atom_field_index: 1
+      }
+      argument_configs {
+        parameter_index: 3 # long (3rd parameter)
+        atom_field_index: 3
+      }
+      delivery_config {
+        statsd_config {
+          atom_id: 915
+        }
+      }
+    }
+  }
+  bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
+  target_process_name: "com.android.uprobestats.testapk"
+  duration_seconds: 5
+}

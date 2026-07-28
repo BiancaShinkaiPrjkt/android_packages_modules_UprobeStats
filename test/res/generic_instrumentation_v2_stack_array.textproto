@@ -11,7 +11,7 @@ tasks {
     ]
     instrumentation_config {
       argument_configs {
-        parameter_index: 6 # byte[] stackArray (7th parameter, stack spilled)
+        parameter_index: 7 # byte[] stackArray (7th parameter, stack spilled)
         atom_field_index: 1 # package_name string field of atom 1018
         java_object_config {
           value_type: VALUE_TYPE_ARRAY

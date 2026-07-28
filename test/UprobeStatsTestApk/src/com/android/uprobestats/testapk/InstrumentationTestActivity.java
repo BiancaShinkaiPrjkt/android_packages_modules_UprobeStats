@@ -28,6 +28,10 @@ public class InstrumentationTestActivity extends Activity {
             "com.android.uprobestats.testapk.TRIGGER_FRAMEWORK";
     public static final String ACTION_TRIGGER_CUSTOM =
             "com.android.uprobestats.testapk.TRIGGER_CUSTOM";
+    public static final String ACTION_TRIGGER_STATIC_METHOD =
+            "com.android.uprobestats.testapk.TRIGGER_STATIC_METHOD";
+    public static final String ACTION_TRIGGER_STATIC_METHOD_JIT =
+            "com.android.uprobestats.testapk.TRIGGER_STATIC_METHOD_JIT";
     public static final String ACTION_TRIGGER_PRIMITIVES =
             "com.android.uprobestats.testapk.TRIGGER_PRIMITIVES";
     public static final String ACTION_TRIGGER_PRIMITIVES_AOT =
@@ -93,6 +97,8 @@ public class InstrumentationTestActivity extends Activity {
                 Log.i(TAG, "Triggering custom method");
                 customMethodToTrace();
                 break;
+            case ACTION_TRIGGER_STATIC_METHOD:
+            case ACTION_TRIGGER_STATIC_METHOD_JIT:
             case ACTION_TRIGGER_PRIMITIVES:
             case ACTION_TRIGGER_PRIMITIVES_AOT:
             case ACTION_TRIGGER_PRIMITIVES_JIT:
@@ -108,7 +114,9 @@ public class InstrumentationTestActivity extends Activity {
                                 + " longVal: "
                                 + longVal);
 
-                if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES)) {
+                if (actionToTake.equals(ACTION_TRIGGER_STATIC_METHOD)) {
+                    testStaticArgs(intVal, boolVal, longVal);
+                } else if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES)) {
                     testPrimitiveArgs(intVal, boolVal, longVal);
                 } else if (actionToTake.equals(ACTION_TRIGGER_PRIMITIVES_JIT)) {
                     for (int i = 0; i < 1500; i++) {
@@ -193,17 +201,22 @@ public class InstrumentationTestActivity extends Activity {
         Log.i(TAG, "customMethodToTrace called");
     }
 
-    public void testPrimitiveArgs(int i, boolean b, long l) {
-        Log.i(TAG, "testPrimitiveArgs called with " + i + ", " + b + ", " + l);
+    public void testPrimitiveArgs(int intVal, boolean boolVal, long longVal) {
+        Log.i(TAG, "testPrimitiveArgs called");
     }
 
-    public void testPrimitiveArgsJit2(int i, boolean b, long l) {
-        Log.i(TAG, "testPrimitiveArgsJit2 called with " + i + ", " + b + ", " + l);
+    public void testPrimitiveArgsAot(int intVal, boolean boolVal, long longVal) {
+        Log.i(TAG, "testPrimitiveArgsAot called");
     }
 
-    public void testPrimitiveArgsAot(int i, boolean b, long l) {
-        Log.i(TAG, "testPrimitiveArgsAot called with " + i + ", " + b + ", " + l);
+    public void testPrimitiveArgsJit2(int intVal, boolean boolVal, long longVal) {
+        Log.i(TAG, "testPrimitiveArgsJit2 called");
     }
+
+    public static void testStaticArgs(int intVal, boolean boolVal, long longVal) {
+        Log.i(TAG, "testStaticArgs called with " + intVal + " " + boolVal + " " + longVal);
+    }
+
 
     public void testStringArg(String s) {
         Log.i(TAG, "testStringArg called with " + s);
