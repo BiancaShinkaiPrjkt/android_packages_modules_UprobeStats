@@ -55,6 +55,8 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
     private static final String RESOLVE_PROCESS_CUSTOM_CONFIG = "resolve_process_custom.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_CONFIG =
             "generic_instrumentation_primitive_args.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_STATIC_METHOD_CONFIG =
+            "generic_instrumentation_v2_static_method.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_PRIMITIVE_ARGS_CONFIG =
             "generic_instrumentation_v2_primitive_args.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_STRINGS_CONFIG =
@@ -80,6 +82,10 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
     private static final String ACTION_TRIGGER_FRAMEWORK =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_FRAMEWORK";
     private static final String ACTION_TRIGGER_CUSTOM = TEST_APK_PACKAGE_NAME + ".TRIGGER_CUSTOM";
+    private static final String ACTION_TRIGGER_STATIC_METHOD =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STATIC_METHOD";
+    private static final String ACTION_TRIGGER_STATIC_METHOD_JIT =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_STATIC_METHOD_JIT";
     private static final String ACTION_TRIGGER_PRIMITIVES =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_PRIMITIVES";
     private static final String ACTION_TRIGGER_PRIMITIVES_AOT =
@@ -114,6 +120,32 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
 
     @Rule(order = 2)
     public final TestName mTestName = new TestName();
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_staticMethod_aot() throws Exception {
+        runV2StaticMethodTest(/* aot= */ true);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(FLAG_GENERIC_INSTRUMENTATION)
+    public void apkProcess_genericInstrumentation_v2_staticMethod_jit() throws Exception {
+        runV2StaticMethodTest(/* aot= */ false);
+    }
+
+    private void runV2StaticMethodTest(boolean aot) throws Exception {
+        runV2Test(
+                aot,
+                GENERIC_INSTRUMENTATION_V2_STATIC_METHOD_CONFIG,
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                ACTION_TRIGGER_STATIC_METHOD,
+                "--ei intVal 789 --ez boolVal true --el longVal 987654",
+                atom ->
+                        atom.getFirstField() == 1L
+                                && atom.getSecondField() == 789L
+                                && atom.getThirdField() == 987654L);
+    }
 
     @Test
     @RequiresFlagsEnabled(FLAG_ENABLE_BINDER_TRANSACTION)

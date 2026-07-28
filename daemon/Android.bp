@@ -53,6 +53,7 @@ rust_defaults {
         default: [],
     }) + select(release_flag("RELEASE_UPROBESTATS_SERVICE"), {
         true: ["binder-service"],
+        default: [],
     }),
 }
 

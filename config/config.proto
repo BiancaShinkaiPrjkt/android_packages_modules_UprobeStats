@@ -44,10 +44,9 @@ message UprobestatsConfig {
 
       repeated BinderTransactionFilter binder_transaction_filters = 7;
 
-      // TODO(b/530240655): Add `optional bool is_static = 8;` to specify whether
-      // the targeted method is a static or instance method so the userspace
-      // config resolver can properly adjust argument register (X1 vs X2) and
-      // stack slot offsets.
+      // Whether the targeted method is a static method (true) or instance
+      // method (false). Defaults to false (instance method).
+      optional bool is_static = 8 [default = false];
       optional InstrumentationConfig instrumentation_config = 9;
     }
 
@@ -167,10 +166,12 @@ message UprobestatsConfig {
 
     // Configures extraction of a specific method argument.
     message ArgumentConfig {
-      // The 0-based index of the parameter in the method signature.
-      // TODO(b/530240655): Clarify `parameter_index` indexing behavior across
-      // static vs instance methods, and add ensure this parameter properly
-      // handles `this` for instance methods.
+      // The 1-based index (1..=N) of the parameter in the formal method
+      // signature. parameter_index = 0 is strictly reserved for
+      // extracting the 'this' reference for instance methods.
+      // TODO(b/530240655): Extraction of 'this' is currently deferred.
+      // Support extracting the 'this' pointer for instance methods once
+      // nested field extraction is supported.
       optional int32 parameter_index = 1;
       // The key name under which the extracted value is placed in the Bundle
       // when delivering to the EventService.

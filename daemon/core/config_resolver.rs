@@ -375,8 +375,9 @@ fn resolve_probes(
                 )
             })?;
 
+            let is_static = probe.is_static.unwrap_or(false);
             let resolved_arguments = if let Some(config) = probe.instrumentation_config.as_ref() {
-                resolve_instrumentation_config(config, &method_descriptor, arch)?
+                resolve_instrumentation_config(config, &method_descriptor, is_static, arch)?
             } else {
                 Vec::new()
             };
@@ -608,7 +609,13 @@ fn validate_argument_config(
         None
     };
 
-    if parameter_index >= method_descriptor.fully_qualified_parameters.len() {
+    if parameter_index == 0 {
+        bail!(
+            "parameter_index 0 (reserved for 'this') is not yet supported. Deferring until nested field extraction is supported."
+        );
+    }
+
+    if parameter_index > method_descriptor.fully_qualified_parameters.len() {
         bail!(
             "parameter_index {} is out of bounds for method with {} parameters",
             parameter_index,
@@ -616,7 +623,7 @@ fn validate_argument_config(
         );
     }
 
-    let param_type = &method_descriptor.fully_qualified_parameters[parameter_index];
+    let param_type = &method_descriptor.fully_qualified_parameters[parameter_index - 1];
     let val_type = map_type_string_to_value_type(param_type);
 
     if let Some(java_obj_config) = config.java_object_config.as_ref() {
@@ -671,21 +678,24 @@ fn art_parameter_stack_slot_size(param_type: &str) -> usize {
 fn resolve_art_argument_location(
     arch: Arch,
     fully_qualified_parameters: &[String],
+    is_static: bool,
     parameter_index: usize,
 ) -> Result<ArgumentLocation> {
     ensure!(
-        parameter_index < fully_qualified_parameters.len(),
-        "parameter_index {} exceeds fully_qualified_parameters length {}",
+        parameter_index > 0,
+        "parameter_index 0 (reserved for 'this') is not yet supported. Deferring until nested field extraction is supported."
+    );
+    ensure!(
+        parameter_index <= fully_qualified_parameters.len(),
+        "parameter_index {} exceeds formal parameters length {}",
         parameter_index,
         fully_qualified_parameters.len()
     );
 
-    // TODO(b/530240655): This calculation unconditionally assumes an instance method (`+ 2` for
-    // `ArtMethod*` and `this`). For static methods, parameter register/stack positions start at
-    // `+ 1` (`X1`/`RSI`) and cumulative_bytes bias begins at 8 instead of 12. Once `is_static` is passed
-    // down from the protobuf configuration (`ProbeConfig`), dynamically compute `position = parameter_index
-    // + (if is_static { 1 } else { 2 })` and adjust `cumulative_bytes` starting bias.
-    let position = parameter_index + 2; // X0/RDI = ArtMethod*, X1/RSI = this
+    // For instance methods, Reg0 = ArtMethod*, Reg1 = this. Formal pars start at Reg2 (+1 relative to index).
+    // For static methods, Reg0 = ArtMethod*. Formal pars start at Reg1 (equal to index).
+    let position = if is_static { parameter_index } else { parameter_index + 1 };
+
     let max_registers = match arch {
         Arch::Arm64 => 8,
         Arch::X86_64 => 6,
@@ -694,15 +704,11 @@ fn resolve_art_argument_location(
     if position < max_registers {
         Ok(ArgumentLocation::Register(position.try_into().expect("Register index must fit in u8")))
     } else {
-        // On both ARM64 and x86_64 ART Quick ABI, OatQuickMethodHeader reserves stack slots for
-        // parameters right above the 8-byte return address ([SP + 8] / [RSP + 8]). Because
-        // cumulative_bytes starts at 8 (ArtMethod*) + 4 (this) = 12, the initial 8 bytes of
-        // cumulative_bytes exactly account for the 8-byte return address pushed on method entry /
-        // CALL, and subsequent parameter byte sizes cleanly map to [SP/RSP + cumulative_bytes].
-        let cumulative_bytes: usize = 8 /* ArtMethod* */ + 4 /* this */
+        let initial_offset = if is_static { 8 } else { 12 };
+        let cumulative_bytes: usize = initial_offset
             + fully_qualified_parameters
                 .iter()
-                .take(parameter_index)
+                .take(parameter_index - 1)
                 .map(|param_type| art_parameter_stack_slot_size(param_type))
                 .sum::<usize>();
 
@@ -715,6 +721,7 @@ fn resolve_art_argument_location(
 fn resolve_instrumentation_config(
     instrumentation_config: &InstrumentationConfig,
     method_descriptor: &MethodDescriptor,
+    is_static: bool,
     arch: Arch,
 ) -> Result<Vec<ResolvedArgumentConfig>> {
     let delivery_config = instrumentation_config.delivery_config.as_ref();
@@ -729,9 +736,6 @@ fn resolve_instrumentation_config(
     let mut primitive_slot_count = 0;
     let mut bytes_slot_count = 0;
 
-    // TODO(b/530240655): Read `is_static` from the configuration (`ProbeConfig` /
-    // `InstrumentationConfig`) and pass it down when computing parameter register and stack slot
-    // locations so static methods correctly map to X1 instead of X2.
     let validated_configs = instrumentation_config
         .argument_configs
         .iter()
@@ -770,6 +774,7 @@ fn resolve_instrumentation_config(
             let location = resolve_art_argument_location(
                 arch,
                 &method_descriptor.fully_qualified_parameters,
+                is_static,
                 delivery.parameter_index,
             )?;
 
@@ -1281,10 +1286,10 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         arg1.set_atom_field_index(1);
         let mut arg2 = ArgumentConfig::new();
-        arg2.set_parameter_index(1);
+        arg2.set_parameter_index(2);
         arg2.set_atom_field_index(2);
         inst_config.argument_configs = vec![arg1, arg2];
         task.probe_configs[0].instrumentation_config = Some(inst_config).into();
@@ -1329,7 +1334,7 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         arg1.set_atom_field_index(1);
         let mut java_config = JavaObjectConfig::new();
         java_config.java_object_field_path = vec!["field".to_string()];
@@ -1362,7 +1367,7 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         arg1.set_atom_field_index(1);
 
         inst_config.argument_configs = vec![arg1];
@@ -1392,7 +1397,7 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         arg1.set_atom_field_index(1);
 
         let mut java_config = JavaObjectConfig::new();
@@ -1434,7 +1439,7 @@ mod tests {
         inst_config.delivery_config = Some(delivery_config).into();
 
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         inst_config.argument_configs = vec![arg1];
         task.probe_configs[0].instrumentation_config = Some(inst_config).into();
         task.bpf_maps = vec!["map_GenericInstrumentationV2_call_detail_buf".to_string()];
@@ -1467,7 +1472,7 @@ mod tests {
         let mut configs = Vec::new();
         for i in 0..7 {
             let mut arg = ArgumentConfig::new();
-            arg.set_parameter_index(i as i32);
+            arg.set_parameter_index(i as i32 + 1);
             arg.set_atom_field_index(i + 1);
             configs.push(arg);
         }
@@ -1509,7 +1514,7 @@ mod tests {
         let mut configs = Vec::new();
         for i in 0..(MAX_PRIMITIVE_SLOTS + 1) {
             let mut arg = ArgumentConfig::new();
-            arg.set_parameter_index(i as i32);
+            arg.set_parameter_index(i as i32 + 1);
             arg.set_atom_field_index(i as i32 + 1);
             configs.push(arg);
         }
@@ -1546,7 +1551,7 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(8);
+        arg1.set_parameter_index(9);
         arg1.set_atom_field_index(1);
         inst_config.argument_configs = vec![arg1];
         task.probe_configs[0].instrumentation_config = Some(inst_config).into();
@@ -1583,8 +1588,35 @@ mod tests {
             "int".to_string(),
             "int".to_string(), // 7th parameter (index 6)
         ];
-        let location = resolve_art_argument_location(arch, &params, 6).unwrap();
+        let location = resolve_art_argument_location(arch, &params, false, 7).unwrap();
         assert_eq!(location, ArgumentLocation::StackOffset(44));
+    }
+
+    #[test]
+    fn resolves_static_method_registers_and_stack_offsets() {
+        let arch = Arch::Arm64;
+        let params = vec![
+            "int".to_string(),  // index 1 -> Register X1
+            "long".to_string(), // index 2 -> Register X2
+            "int".to_string(),  // index 3 -> Register X3
+            "int".to_string(),  // index 4 -> Register X4
+            "int".to_string(),  // index 5 -> Register X5
+            "int".to_string(),  // index 6 -> Register X6
+            "int".to_string(),  // index 7 -> Register X7
+            "int".to_string(),  // index 8 -> 1st stack arg (StackOffset 36)
+        ];
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, true, 1).unwrap(),
+            ArgumentLocation::Register(1)
+        );
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, true, 2).unwrap(),
+            ArgumentLocation::Register(2)
+        );
+        assert_eq!(
+            resolve_art_argument_location(arch, &params, true, 8).unwrap(),
+            ArgumentLocation::StackOffset(40)
+        );
     }
 
     #[test]
@@ -1602,15 +1634,15 @@ mod tests {
             "int".to_string(),  // index 8 -> 5th stack arg (StackOffset 48)
         ];
         assert_eq!(
-            resolve_art_argument_location(arch, &params, 4).unwrap(),
+            resolve_art_argument_location(arch, &params, false, 5).unwrap(),
             ArgumentLocation::StackOffset(36)
         );
         assert_eq!(
-            resolve_art_argument_location(arch, &params, 7).unwrap(),
+            resolve_art_argument_location(arch, &params, false, 8).unwrap(),
             ArgumentLocation::StackOffset(52)
         );
         assert_eq!(
-            resolve_art_argument_location(arch, &params, 8).unwrap(),
+            resolve_art_argument_location(arch, &params, false, 9).unwrap(),
             ArgumentLocation::StackOffset(56)
         );
     }
@@ -1631,7 +1663,7 @@ mod tests {
 
         let mut inst_config = make_instrumentation_config_with_statsd();
         let mut arg1 = ArgumentConfig::new();
-        arg1.set_parameter_index(0);
+        arg1.set_parameter_index(1);
         arg1.set_atom_field_index(1);
         inst_config.argument_configs = vec![arg1];
         task.probe_configs[0].instrumentation_config = Some(inst_config).into();
