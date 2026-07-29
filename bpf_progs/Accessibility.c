@@ -85,8 +85,8 @@ DEFINE_BPF_PROG("uprobe/dispatch_gesture", AID_UPROBESTATS, AID_UPROBESTATS,
                                 this_binder_ptr + kBinderDescriptorOffset);
   (void)ret;  // As described above, all we could do is `return 0;` anyway,
               // which is not helpful, so we avoid a branch.
-  char interface_descriptor[MAX_STRING_LENGTH] = {0};
-  ret = recordString(descriptor_ptr, MAX_STRING_LENGTH, interface_descriptor);
+  char interface_descriptor[64] = {0};
+  ret = recordString(descriptor_ptr, 64, interface_descriptor);
   (void)ret;  // As described above, all we could do is `return 0;` anyway,
               // which is not helpful, so we avoid a branch.
   if (strcmp(interface_descriptor, kTargetInterfaceDescriptor) != 0) return 0;
