@@ -349,6 +349,12 @@ fn convert_to_internal_error_type_enum(
         BpfRingBufferDataInvalid => StatsdErrorType::ErrorTypeBpfRingBufferDataInvalid,
         BpfRingBufferPollFailed => StatsdErrorType::ErrorTypeBpfRingBufferPollFailed,
         ConfigParseFailed => StatsdErrorType::ErrorTypeConfigParseFailed,
+        ConfigProtoUnmarshalFailed => StatsdErrorType::ErrorTypeConfigProtoUnmarshalFailed,
+        ConfigValidationFailed => StatsdErrorType::ErrorTypeConfigValidationFailed,
+        ConfigGuardrailDisallowed => StatsdErrorType::ErrorTypeConfigGuardrailDisallowed,
+        ConfigOffsetResolutionFailed => StatsdErrorType::ErrorTypeConfigOffsetResolutionFailed,
+        ConfigFlagDisabled => StatsdErrorType::ErrorTypeConfigFlagDisabled,
+        ConfigProcessResolutionFailed => StatsdErrorType::ErrorTypeConfigProcessResolutionFailed,
         TaskConflict => StatsdErrorType::ErrorTypeTaskConflict,
         TaskExecutionFailed => StatsdErrorType::ErrorTypeTaskExecutionFailed,
     }
