@@ -19,7 +19,7 @@ use uprobestats_bpf::{
 };
 use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use uprobestats_core::bpf_types::InternalBpfMap;
-use uprobestats_core::config_resolver::{self, ConfigError, ResolvedInstruction, ResolvedTask};
+use uprobestats_core::config_resolver::{self, ConfigError, ResolvedArgumentConfigs, ResolvedTask};
 use uprobestats_core::task::{TaskInterface, TaskManager};
 
 struct AndroidTaskInterface;
@@ -103,7 +103,7 @@ impl TaskInterface for AndroidTaskInterface {
     fn write_generic_argument_configs(
         &mut self,
         method_id: u64,
-        configs: &[ResolvedInstruction; 6],
+        configs: &ResolvedArgumentConfigs,
     ) -> Result<()> {
         let accessor = BpfMapAccessor::<GenericArgumentConfigsBpfMap>::new()?;
         accessor.put(&method_id, configs, UpdateMapElemFlags::Upsert)?;

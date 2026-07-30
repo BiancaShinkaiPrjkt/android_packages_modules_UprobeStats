@@ -35,6 +35,9 @@
 #define MAX_PRIMITIVE_SLOTS 6
 #define MAX_BYTES_SLOTS 4
 
+#define INVALID_UID 0xFFFFFFFF
+#define UPROBESTATS_ERR_AIDL_UID_MISSING -1018
+
 __BEGIN_DECLS
 
 // TODO(b/408763304): use libbpf instead of redefining pt_regs, which is defined
@@ -173,8 +176,9 @@ struct BinderInterfaceBpfMapKey {
   char interface_descriptor[MAX_STRING_LENGTH];
 };
 
+#define MAX_BINDER_CODES_PER_INTERFACE 10
 struct BinderCodesBpfMapValue {
-  unsigned long codes[10];
+  unsigned long codes[MAX_BINDER_CODES_PER_INTERFACE];
 };
 
 struct StartActivityAsUser {
@@ -258,6 +262,12 @@ struct ArgumentRecordingInstruction {
   uint8_t element_size;       // Stride/element size for arrays
   uint8_t path_length;        // Bounded nested dereference depth (0 to 3)
   uint8_t _padding;           // Explicit padding to ensure 14-byte aligned size
+};
+
+struct ArgumentConfigsValue {
+  struct ArgumentRecordingInstruction instructions[6];
+  bool requires_calling_uid;
+  uint8_t _padding[7];
 };
 
 __END_DECLS

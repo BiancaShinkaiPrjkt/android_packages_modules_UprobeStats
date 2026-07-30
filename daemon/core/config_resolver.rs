@@ -111,6 +111,15 @@ pub struct ResolvedInstruction {
     pub field_offsets: [u16; 3],
 }
 
+/// A wrapper for the set of argument recording configs targeting a probe.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedArgumentConfigs {
+    /// The 6 instructions mapping BPF registers/memory to parsed configurations
+    pub instructions: [ResolvedInstruction; 6],
+    /// Indicates whether the task recording required calling UID tracing
+    pub requires_calling_uid: bool,
+}
+
 /// A fully resolved and validated method argument configuration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedArgumentConfig {
@@ -632,7 +641,8 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist
         | BpfProgram::GenericInstrumentationCallDetail
         | BpfProgram::GenericInstrumentationCallTimestamp => true,
-        BpfProgram::GenericInstrumentationV2CallDetail => {
+        BpfProgram::GenericInstrumentationV2CallDetail
+        | BpfProgram::GenericInstrumentationV2BinderExecTransactInternal => {
             uprobestats_flags_rust::generic_instrumentation()
         }
     }

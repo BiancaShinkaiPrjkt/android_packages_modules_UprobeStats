@@ -51,7 +51,7 @@ int uprobe_exec_transact_internal(struct pt_regs* ctx) {
   if (codeRes.error < 0) return 0;
   unsigned long code = codeRes.val;
 
-  for (int i = 0; i < 10; ++i) {
+  for (int i = 0; i < MAX_BINDER_CODES_PER_INTERFACE; ++i) {
     if (value->codes[i] == 0) break;
     if (value->codes[i] != code) continue;
 

@@ -20,10 +20,6 @@
 #define barrier() __asm__ volatile("" : : : "memory")
 #endif
 
-struct ArgumentConfigsValue {
-  struct ArgumentRecordingInstruction instructions[6];
-};
-
 struct {
   __uint(type, BPF_MAP_TYPE_HASH);
   __type(key, uint64_t);
@@ -35,6 +31,22 @@ struct {
   __uint(type, BPF_MAP_TYPE_RINGBUF);
   __uint(max_entries, 4096 * 16);
 } call_detail_buf SEC(".maps");
+
+const int kBinderDescriptorOffset = 8;
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 5000);
+  __type(key, struct BinderInterfaceBpfMapKey);
+  __type(value, struct BinderCodesBpfMapValue);
+} binder_interfaces SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+  __type(key, int);
+  __type(value, uint32_t);
+} thread_to_calling_uid SEC(".maps");
 
 #define BPF_READ_CTX_FIELD(ctx, field) ({ \
     uint64_t val; \
@@ -103,7 +115,7 @@ int uprobe_call_detail(struct pt_regs* ctx) {
   output->method_id = method_id;
   output->error_code = 0;
   output->error_context = 0;
-  output->calling_uid = -1;
+  output->calling_uid = INVALID_UID;
   output->_padding = 0;
 
   #pragma unroll
@@ -118,6 +130,18 @@ int uprobe_call_detail(struct pt_regs* ctx) {
     output->bytes_slots[i].length_bytes = 0;
     output->bytes_slots[i].element_count = 0;
     output->bytes_slots[i].data[0] = '\0';
+  }
+
+  if (configs->requires_calling_uid) {
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task_btf();
+    uint32_t* calling_uid =
+        bpf_task_storage_get(&thread_to_calling_uid, task, NULL, 0);
+    if (calling_uid == NULL) {
+      output->error_code = UPROBESTATS_ERR_AIDL_UID_MISSING;
+    } else {
+      output->calling_uid = (int32_t)*calling_uid;
+      bpf_task_storage_delete(&thread_to_calling_uid, task);
+    }
   }
 
   #pragma unroll
@@ -226,6 +250,50 @@ int uprobe_call_detail(struct pt_regs* ctx) {
   }
 
   bpf_ringbuf_submit(output, 0);
+  return 0;
+}
+
+SEC("uprobe/binder_exec_transact_internal")
+int uprobe_binder_exec_transact_internal(struct pt_regs* ctx) {
+  if (should_filter_probe(ctx)) return 0;
+
+  struct task_struct *task = (struct task_struct *)bpf_get_current_task_btf();
+  bpf_task_storage_delete(&thread_to_calling_uid, task);
+
+  ptrResult thisBinderRes = getArgCompressedRef(ctx, 1);
+  if (thisBinderRes.error < 0 || thisBinderRes.ptr == NULL) return 0;
+  void* thisBinderPtr = thisBinderRes.ptr;
+
+  ptrResult descriptorRes = readCompressedRef(
+      (void*)((uintptr_t)thisBinderPtr + kBinderDescriptorOffset));
+  if (descriptorRes.error < 0) return 0;
+  void* descriptorPtr = descriptorRes.ptr;
+  struct BinderInterfaceBpfMapKey key = {};
+  readString(descriptorPtr, MAX_STRING_LENGTH, key.interface_descriptor);
+
+  struct BinderCodesBpfMapValue* value = bpf_map_lookup_elem(&binder_interfaces, &key);
+  if (value == NULL) return 0;
+
+  u64Result codeRes = getArg64(ctx, 2);
+  if (codeRes.error < 0) return 0;
+  unsigned long code = codeRes.val;
+
+  for (int i = 0; i < MAX_BINDER_CODES_PER_INTERFACE; ++i) {
+    if (value->codes[i] == 0) break;
+    if (value->codes[i] != code) continue;
+
+    u64Result uidRes = getArg64(ctx, 6);
+    if (uidRes.error < 0) {
+      return 0;
+    }
+    uint32_t *calling_uid = bpf_task_storage_get(
+        &thread_to_calling_uid, task, NULL, BPF_LOCAL_STORAGE_GET_F_CREATE);
+    if (calling_uid) {
+      *calling_uid = (uint32_t)uidRes.val;
+    }
+    return 0;
+  }
+
   return 0;
 }
 

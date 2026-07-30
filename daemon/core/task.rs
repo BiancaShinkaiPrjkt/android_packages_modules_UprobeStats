@@ -2,7 +2,7 @@
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
 use crate::bpf_types::{BpfMap, InternalBpfMap};
 use crate::config_resolver::{
-    ArgumentLocation, InterfaceConfig, ResolvedInstruction, ResolvedTask,
+    ArgumentLocation, InterfaceConfig, ResolvedArgumentConfigs, ResolvedInstruction, ResolvedTask,
 };
 use crate::error::{UprobeStatsError, UprobeStatsErrorKind};
 use uprobestats_proto::config::uprobestats_config::task::ValueType;
@@ -55,7 +55,7 @@ pub trait TaskInterface {
     fn write_generic_argument_configs(
         &mut self,
         method_id: u64,
-        configs: &[ResolvedInstruction; 6],
+        configs: &ResolvedArgumentConfigs,
     ) -> Result<()>;
 }
 
@@ -361,7 +361,7 @@ fn setup_generic_argument_configs<T: TaskInterface>(
             // Construct the fixed-size array element-by-element on the stack.
             // Using `std::array::from_fn` avoids the need for mutable variables, loops,
             // or heap allocations (Vec), and keeps lookup logic unified.
-            let bpf_configs = std::array::from_fn(|i| {
+            let instructions = std::array::from_fn(|i| {
                 probe
                     .resolved_arguments
                     .get(i)
@@ -376,6 +376,7 @@ fn setup_generic_argument_configs<T: TaskInterface>(
                         field_offsets: [0; 3],
                     })
             });
+            let bpf_configs = ResolvedArgumentConfigs { instructions, requires_calling_uid: false };
 
             task_interface.write_generic_argument_configs(method_id, &bpf_configs).map_err(
                 |e| {
@@ -524,7 +525,7 @@ mod tests {
         should_fail_discard_ring_buffer: bool,
         mock_map_content: HashMap<String, Vec<c_ulong>>,
         drained_maps: Vec<InternalBpfMap>,
-        written_configs: HashMap<u64, [ResolvedInstruction; 6]>,
+        written_configs: HashMap<u64, ResolvedArgumentConfigs>,
         should_fail_write_configs: bool,
     }
 
@@ -551,7 +552,7 @@ mod tests {
         fn write_generic_argument_configs(
             &mut self,
             method_id: u64,
-            configs: &[ResolvedInstruction; 6],
+            configs: &ResolvedArgumentConfigs,
         ) -> Result<()> {
             if self.should_fail_write_configs {
                 return Err(anyhow!("write_generic_argument_configs error"));
@@ -1050,7 +1051,7 @@ mod tests {
 
         // Verify configurations were written to mock BPF map
         let method_id = task.resolved_probes[0].offsets.method_identifier();
-        let configs = task_interface.written_configs.get(&method_id).unwrap();
+        let configs = task_interface.written_configs.get(&method_id).unwrap().instructions;
 
         // First slot should be populated with our resolved instruction
         assert_eq!(configs[0].value_type, ValueType::VALUE_TYPE_INT32);
@@ -1187,7 +1188,7 @@ mod tests {
         execute(&task, &mut task_interface, &mut writer, mock_poll);
 
         let method_id = task.resolved_probes[0].offsets.method_identifier();
-        let configs = task_interface.written_configs.get(&method_id).unwrap();
+        let configs = task_interface.written_configs.get(&method_id).unwrap().instructions;
 
         assert_eq!(configs[0].value_type, ValueType::VALUE_TYPE_INT32);
         assert_eq!(configs[0].location, ArgumentLocation::Register(3));

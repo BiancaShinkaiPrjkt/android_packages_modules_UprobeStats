@@ -31,6 +31,7 @@ bpf_sysfs_file!(prog_DisruptiveApp_uprobe_set_component_enabled_setting);
 bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_detail);
 bpf_sysfs_file!(prog_GenericInstrumentation_uprobe_call_timestamp);
 bpf_sysfs_file!(prog_GenericInstrumentationV2_uprobe_call_detail);
+bpf_sysfs_file!(prog_GenericInstrumentationV2_uprobe_binder_exec_transact_internal);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_acquire_wake_lock_internal);
 bpf_sysfs_file!(prog_KeepAlive_uprobe_release_wake_lock_internal);
 bpf_sysfs_file!(prog_NfcTransceive_uprobe_binder_exec_transact_internal);
@@ -57,6 +58,7 @@ bpf_sysfs_file!(prog_ProcessManagement_uprobe_make_active, internal);
 bpf_sysfs_file!(prog_ProcessManagement_uprobe_on_process_active, internal);
 
 bpf_sysfs_file!(map_Binder_interfaces, internal);
+bpf_sysfs_file!(map_GenericInstrumentationV2_binder_interfaces, internal);
 bpf_sysfs_file!(map_NfcTransceive_tid_to_uid, internal);
 bpf_sysfs_file!(map_ProcessManagement_process_change_output_buf, internal);
 
@@ -95,6 +97,8 @@ pub enum BpfProgram {
     /// GenericInstrumentationV2.c
     /// Tracks detailed call information for generic instrumentation V2.
     GenericInstrumentationV2CallDetail,
+    /// Tracks binder exec transact internal calls for generic instrumentation V2.
+    GenericInstrumentationV2BinderExecTransactInternal,
     /// KeepAlive.c
     /// Tracks when a wake lock is acquired.
     KeepAliveAcquireWakeLockInternal,
@@ -150,6 +154,9 @@ impl BpfProgram {
             }
             Self::GenericInstrumentationV2CallDetail => {
                 PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL_PATH
+            }
+            Self::GenericInstrumentationV2BinderExecTransactInternal => {
+                PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_BINDER_EXEC_TRANSACT_INTERNAL_PATH
             }
             Self::KeepAliveAcquireWakeLockInternal => {
                 PROG_KEEP_ALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL_PATH
@@ -209,6 +216,9 @@ impl BpfProgram {
             }
             PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL_FILENAME => {
                 Self::GenericInstrumentationV2CallDetail
+            }
+            PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_BINDER_EXEC_TRANSACT_INTERNAL_FILENAME => {
+                Self::GenericInstrumentationV2BinderExecTransactInternal
             }
             PROG_KEEP_ALIVE_UPROBE_ACQUIRE_WAKE_LOCK_INTERNAL_FILENAME => {
                 Self::KeepAliveAcquireWakeLockInternal
@@ -361,6 +371,8 @@ impl InternalBpfProgram {
 pub enum InternalBpfMap {
     /// Internal bookkeeping map for the binder transaction handler
     BinderInterfaces,
+    /// Internal binder interfaces map for GenericInstrumentationV2
+    GenericInstrumentationV2BinderInterfaces,
     /// Internal bookkeeping map for the NFC handler
     NfcTransceiveTidToUid,
     /// Internal bookkeeping map for the process management handler
@@ -374,6 +386,9 @@ impl InternalBpfMap {
     pub fn path(&self) -> &'static str {
         match self {
             Self::BinderInterfaces => INTERNAL_MAP_BINDER_INTERFACES_PATH,
+            Self::GenericInstrumentationV2BinderInterfaces => {
+                INTERNAL_MAP_GENERIC_INSTRUMENTATION_V2_BINDER_INTERFACES_PATH
+            }
             Self::NfcTransceiveTidToUid => INTERNAL_MAP_NFC_TRANSCEIVE_TID_TO_UID_PATH,
             Self::ProcessManagementProcessChangeOutputBuf => {
                 INTERNAL_MAP_PROCESS_MANAGEMENT_PROCESS_CHANGE_OUTPUT_BUF_PATH
@@ -391,7 +406,8 @@ pub fn all_bpf_sysfs_paths() -> Vec<&'static str> {
     use strum::IntoEnumIterator;
     let mut paths = Vec::new();
     for prog in BpfProgram::iter() {
-        if prog == BpfProgram::GenericInstrumentationV2CallDetail
+        if (prog == BpfProgram::GenericInstrumentationV2CallDetail
+            || prog == BpfProgram::GenericInstrumentationV2BinderExecTransactInternal)
             && !uprobestats_flags_rust::generic_instrumentation()
         {
             continue;
@@ -410,7 +426,8 @@ pub fn all_bpf_sysfs_paths() -> Vec<&'static str> {
         paths.push(prog.path());
     }
     for map in InternalBpfMap::iter() {
-        if map == InternalBpfMap::GenericInstrumentationV2ArgumentConfigs
+        if (map == InternalBpfMap::GenericInstrumentationV2ArgumentConfigs
+            || map == InternalBpfMap::GenericInstrumentationV2BinderInterfaces)
             && !uprobestats_flags_rust::generic_instrumentation()
         {
             continue;
