@@ -48,6 +48,7 @@ message UprobestatsConfig {
       // method (false). Defaults to false (instance method).
       optional bool is_static = 8 [default = false];
       optional InstrumentationConfig instrumentation_config = 9;
+      optional AidlMethodMapping aidl_method_mapping = 10;
     }
 
     repeated ProbeConfig probe_configs = 1;
@@ -153,6 +154,13 @@ message UprobestatsConfig {
           KTIME_NS = 4;
         }
       }
+    }
+
+    message AidlMethodMapping {
+      // Fully qualified AIDL interface descriptor (e.g., "android.accessibilityservice.IAccessibilityServiceConnection")
+      optional string interface_descriptor = 1;
+      // AIDL transaction code (e.g., 12)
+      optional int32 transaction_code = 2;
     }
 
     // Configures uprobe instrumentation for argument extraction.
