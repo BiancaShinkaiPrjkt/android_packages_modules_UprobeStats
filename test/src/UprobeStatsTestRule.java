@@ -26,7 +26,9 @@ import com.android.internal.os.StatsdConfigProto;
 import com.android.internal.os.StatsdConfigProto.Alert;
 import com.android.internal.os.StatsdConfigProto.FieldMatcher;
 import com.android.internal.os.StatsdConfigProto.StatsdConfig;
+import com.android.internal.os.StatsdConfigProto.StatsdUprobeMetadata;
 import com.android.internal.os.StatsdConfigProto.Subscription;
+import com.android.internal.os.StatsdConfigProto.UprobestatsConfigLite;
 import com.android.internal.os.StatsdConfigProto.UprobestatsDetails;
 import com.android.internal.os.StatsdConfigProto.ValueMetric;
 import com.android.os.AtomsProto.AppBreadcrumbReported;
@@ -40,6 +42,7 @@ import com.android.tradefed.util.RunUtil;
 import com.google.common.collect.ImmutableList;
 import com.google.protobuf.Extension;
 import com.google.protobuf.ExtensionRegistry;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.TextFormat;
 
 import org.junit.rules.TestRule;
@@ -116,6 +119,7 @@ public class UprobeStatsTestRule implements TestRule {
         UprobestatsConfig.Builder configBuilder = UprobestatsConfig.newBuilder();
         TextFormat.getParser().merge(textProto, configBuilder);
         UprobestatsConfig uprobeStatsConfig = configBuilder.build();
+        UprobestatsConfigLite configLite = toUprobestatsConfigLite(uprobeStatsConfig, SUBSCRIPTION_ID);
 
         // 2. Configure StatsD
         StatsdConfig.Builder config =
@@ -126,6 +130,7 @@ public class UprobeStatsTestRule implements TestRule {
         for (int atomId : atomIds) {
             ConfigUtils.addEventMetric(config, atomId);
         }
+
         config.addSubscription(
                         Subscription.newBuilder()
                                 .setId(SUBSCRIPTION_ID)
@@ -133,7 +138,7 @@ public class UprobeStatsTestRule implements TestRule {
                                 .setRuleId(ALERT_ID)
                                 .setUprobestatsDetails(
                                         UprobestatsDetails.newBuilder()
-                                                .setConfig(uprobeStatsConfig.toByteString())))
+                                                .setConfig(configLite)))
                 .addValueMetric(
                         ValueMetric.newBuilder()
                                 .setId(METRIC_ID)
@@ -326,7 +331,9 @@ public class UprobeStatsTestRule implements TestRule {
                             .setRuleId(alertId)
                             .setUprobestatsDetails(
                                     UprobestatsDetails.newBuilder()
-                                            .setConfig(configs.get(i).toByteString())));
+                                            .setConfig(
+                                                    toUprobestatsConfigLite(
+                                                            configs.get(i), subscriptionId))));
 
             config.addNoReportMetric(metricId);
         }
@@ -560,5 +567,17 @@ public class UprobeStatsTestRule implements TestRule {
         // workaround until all BPFs are migrated and the flag is removed.
         return getDevice()
                 .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/Binder.bpf");
+    }
+
+    private static UprobestatsConfigLite toUprobestatsConfigLite(
+            UprobestatsConfig config, long subscriptionId) {
+        try {
+            return UprobestatsConfigLite.parseFrom(config.toByteString()).toBuilder()
+                    .setStatsdMetadata(
+                            StatsdUprobeMetadata.newBuilder().setSubscriptionId(subscriptionId))
+                    .build();
+        } catch (InvalidProtocolBufferException e) {
+            throw new RuntimeException("Failed to parse UprobestatsConfigLite", e);
+        }
     }
 }
