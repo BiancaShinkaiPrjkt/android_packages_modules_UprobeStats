@@ -426,6 +426,7 @@ mod test {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
                 binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
                 resolved_arguments: vec![
                     ResolvedArgumentConfig {
                         delivery: ArgumentDeliveryConfig {
@@ -559,6 +560,7 @@ mod test {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
                 binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
                 resolved_arguments: vec![
                     ResolvedArgumentConfig {
                         delivery: ArgumentDeliveryConfig {
@@ -682,6 +684,7 @@ mod test {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
                 binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
                 resolved_arguments: vec![ResolvedArgumentConfig {
                     delivery: ArgumentDeliveryConfig {
                         parameter_index: 2,
@@ -805,6 +808,7 @@ mod test {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
                 binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
                 resolved_arguments: vec![ResolvedArgumentConfig {
                     delivery: ArgumentDeliveryConfig {
                         parameter_index: 2,
