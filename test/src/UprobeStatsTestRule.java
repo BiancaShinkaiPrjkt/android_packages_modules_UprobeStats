@@ -433,6 +433,7 @@ public class UprobeStatsTestRule implements TestRule {
                 getExtensionAtoms(UprobestatsExtensionAtoms.uprobeStatsBpfMapPolled)
                         .findFirst()
                         .get();
+        assertThat(expectedEvent.getTaskId()).isEqualTo(SUBSCRIPTION_ID);
         bpfMapPolledConsumer.accept(expectedEvent);
     }
 
