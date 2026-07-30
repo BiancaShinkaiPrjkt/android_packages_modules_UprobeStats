@@ -1,0 +1,36 @@
+# proto-file: config.proto
+# proto-message: UprobestatsConfig
+
+tasks {
+  probe_configs {
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_binder_exec_transact_internal"
+    fully_qualified_class_name: "android.os.Binder"
+    method_name: "execTransactInternal"
+    fully_qualified_parameters: ["int", "android.os.Parcel", "android.os.Parcel", "int", "int"]
+  }
+  probe_configs {
+    bpf_name: "prog_GenericInstrumentationV2_uprobe_call_detail"
+    fully_qualified_class_name: "com.android.server.am.ActivityManagerService"
+    method_name: "killBackgroundProcesses"
+    fully_qualified_parameters: ["java.lang.String", "int"]
+    aidl_method_mapping {
+      interface_descriptor: "android.app.IActivityManager"
+      transaction_code: 110 # killBackgroundProcesses
+    }
+    instrumentation_config {
+      argument_configs {
+        parameter_index: 2 # userId (int)
+        atom_field_index: 2
+      }
+      delivery_config {
+        statsd_config {
+          atom_id: 915
+          calling_uid_atom_field_index: 1
+        }
+      }
+    }
+  }
+  bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
+  target_process_name: "system_server"
+  duration_seconds: 15
+}

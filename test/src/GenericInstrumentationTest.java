@@ -71,6 +71,8 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             "generic_instrumentation_v2_atms.textproto";
     private static final String GENERIC_INSTRUMENTATION_V2_MULTI_PROBE_CONFIG =
             "generic_instrumentation_v2_multi_probe.textproto";
+    private static final String GENERIC_INSTRUMENTATION_V2_AIDL_CALLING_UID_SUCCESS_CONFIG =
+            "generic_instrumentation_v2_aidl_calling_uid_success.textproto";
     private static final String GENERIC_INSTRUMENTATION_PRIMITIVE_ARGS_AOT_CONFIG =
             "generic_instrumentation_primitive_args_aot.textproto";
     private static final String GENERIC_INSTRUMENTATION_JIT_CROSSTALK_CONFIG =
@@ -81,6 +83,8 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
             TEST_APK_PACKAGE_NAME + "/." + TEST_APK_ACTIVITY_NAME;
     private static final String ACTION_TRIGGER_FRAMEWORK =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_FRAMEWORK";
+    private static final String ACTION_TRIGGER_KILL_BACKGROUND_PROCESSES =
+            TEST_APK_PACKAGE_NAME + ".TRIGGER_KILL_BACKGROUND_PROCESSES";
     private static final String ACTION_TRIGGER_CUSTOM = TEST_APK_PACKAGE_NAME + ".TRIGGER_CUSTOM";
     private static final String ACTION_TRIGGER_STATIC_METHOD =
             TEST_APK_PACKAGE_NAME + ".TRIGGER_STATIC_METHOD";
@@ -693,6 +697,41 @@ public class GenericInstrumentationTest extends BaseHostJUnit4Test {
                 UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL,
                 UprobeStatsBpfMapPath.BPF_MAP_PATH_GENERIC_INSTRUMENTATION_V2_CALL_DETAIL_BUF,
                 atom -> assertThat(atom.getEventsCount()).isGreaterThan(0L));
+    }
+
+    @Test
+    @RequiresFlagsEnabled({FLAG_ENABLE_BINDER_TRANSACTION, FLAG_GENERIC_INSTRUMENTATION})
+    public void binderTransaction_aidlCallingUid_success() throws Exception {
+        assumeTrue(CpuFeatures.isArm64(getDevice()));
+
+        mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
+                getClass(),
+                GENERIC_INSTRUMENTATION_V2_AIDL_CALLING_UID_SUCCESS_CONFIG,
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_V2_UPROBE_CALL_DETAIL);
+
+        // Should trigger killBackgroundProcesses over Binder IPC
+        String command =
+                "am start -n "
+                        + TEST_APK_COMPONENT_NAME
+                        + " -e action "
+                        + ACTION_TRIGGER_KILL_BACKGROUND_PROCESSES;
+        getDevice().executeShellCommand(command);
+
+        // Verify we received the target method atom with calling UID in field 1 and userId in field 2
+        final int testAppUid = DeviceUtils.getAppUid(getDevice(), TEST_APK_PACKAGE_NAME);
+        TestUprobeStatsAtomReported reported =
+                mUprobeStatsTestRule.waitForExtensionAtom(
+                        UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                        atom -> atom.hasFirstField() && atom.getFirstField() == testAppUid);
+
+        assertThat(reported).isNotNull();
+        assertThat(reported.hasFirstField()).isTrue();
+        assertThat(reported.getFirstField()).isEqualTo(testAppUid);
+        assertThat(reported.hasSecondField()).isTrue();
+        assertThat(reported.getSecondField()).isEqualTo(0); // userId
     }
 
     private boolean isLibbpfEnabled() throws Exception {

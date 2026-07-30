@@ -26,6 +26,8 @@ public class InstrumentationTestActivity extends Activity {
     private static final String TAG = "InstrumentationTestActivity";
     public static final String ACTION_TRIGGER_FRAMEWORK =
             "com.android.uprobestats.testapk.TRIGGER_FRAMEWORK";
+    public static final String ACTION_TRIGGER_KILL_BACKGROUND_PROCESSES =
+            "com.android.uprobestats.testapk.TRIGGER_KILL_BACKGROUND_PROCESSES";
     public static final String ACTION_TRIGGER_CUSTOM =
             "com.android.uprobestats.testapk.TRIGGER_CUSTOM";
     public static final String ACTION_TRIGGER_STATIC_METHOD =
@@ -92,6 +94,13 @@ public class InstrumentationTestActivity extends Activity {
             case ACTION_TRIGGER_FRAMEWORK:
                 Log.i(TAG, "Triggering framework method");
                 ActivityManager.isUserAMonkey();
+                break;
+            case ACTION_TRIGGER_KILL_BACKGROUND_PROCESSES:
+                Log.i(TAG, "Triggering killBackgroundProcesses");
+                ActivityManager am = getSystemService(ActivityManager.class);
+                if (am != null) {
+                    am.killBackgroundProcesses("com.android.uprobestats.testapk");
+                }
                 break;
             case ACTION_TRIGGER_CUSTOM:
                 Log.i(TAG, "Triggering custom method");
