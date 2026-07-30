@@ -164,6 +164,12 @@ pub enum UprobeStatsInternalErrorType {
     BpfRingBufferDataInvalid,
     BpfRingBufferPollFailed,
     ConfigParseFailed,
+    ConfigProtoUnmarshalFailed,
+    ConfigValidationFailed,
+    ConfigGuardrailDisallowed,
+    ConfigOffsetResolutionFailed,
+    ConfigFlagDisabled,
+    ConfigProcessResolutionFailed,
     TaskConflict,
     TaskExecutionFailed,
 }
