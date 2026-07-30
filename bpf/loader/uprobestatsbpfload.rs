@@ -114,10 +114,11 @@ impl BpfKmsgLogger {
 }
 
 fn libbpf_print(level: PrintLevel, msg: String) {
+    let msg = msg.trim_end();
     match level {
-        PrintLevel::Warn => error!("libbpf: {msg}"),
-        PrintLevel::Info => info!("libbpf: {msg}"),
-        PrintLevel::Debug => debug!("libbpf: {msg}"),
+        PrintLevel::Warn => error!("{msg}"),
+        PrintLevel::Info => info!("{msg}"),
+        PrintLevel::Debug => debug!("{msg}"),
     }
 }
 
