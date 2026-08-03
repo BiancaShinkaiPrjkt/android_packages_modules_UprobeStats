@@ -25,6 +25,8 @@ tasks {
             "java.lang.String",
             "android.app.IApplicationThread",
             "java.lang.String",
+            "int",
+            "int",
             "int"
         ],
     }
