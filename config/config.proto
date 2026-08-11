@@ -232,6 +232,9 @@ message UprobestatsConfig {
     message StatsdConfig {
       // The custom atom ID to log the fields into.
       optional int64 atom_id = 1;
+      // Optional 1-based field index in the StatsD atom where the captured
+      // AIDL transaction calling UID is written. Requires `aidl_method_mapping`.
+      optional int32 calling_uid_atom_field_index = 2;
     }
   }
 

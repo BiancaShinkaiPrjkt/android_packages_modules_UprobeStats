@@ -146,14 +146,32 @@ where
 
         let mut statsd_fields = Vec::new();
         let mut event_service_args = Vec::new();
-        let mut sorted_mappings = probe.resolved_arguments.clone();
-        sorted_mappings.sort_by_key(|m| m.delivery.atom_field_index.unwrap_or(0));
         let has_statsd = delivery_config.statsd_config.as_ref().is_some();
         let has_event_service = delivery_config.event_service_config.as_ref().is_some();
 
-        for mapping in sorted_mappings {
+        // Extract and combine both the calling_uid (which is out-of-band) and the parsed
+        // method arguments into a single field_map, so they can be sorted and correctly
+        // interleaved/zero-padded together according to their target atom field indices.
+        let mut field_map: Vec<(usize, Value)> = Vec::new();
+        if let Some(statsd_config) = delivery_config.statsd_config.as_ref() {
+            if let Some(calling_uid_idx) = statsd_config.calling_uid_atom_field_index {
+                let uid = i32::try_from(data.calling_uid)?;
+                field_map.push((
+                    calling_uid_idx
+                        .try_into()
+                        .expect("calling_uid atom field index must fit in usize"),
+                    Value::Int32(uid),
+                ));
+            }
+        }
+
+        for mapping in &probe.resolved_arguments {
             let value_type = mapping.bpf_instruction.value_type;
-            let slot = mapping.bpf_instruction.slot_index as usize;
+            let slot: usize = mapping
+                .bpf_instruction
+                .slot_index
+                .try_into()
+                .expect("slot_index must fit in usize");
 
             let (statsd_val, aidl_val) = if value_type == ValueType::VALUE_TYPE_STRING
                 || value_type == ValueType::VALUE_TYPE_ARRAY
@@ -165,10 +183,10 @@ where
 
             if has_statsd {
                 if let Some(target_index) = mapping.delivery.atom_field_index {
-                    while statsd_fields.len() < (target_index as usize - 1) {
-                        statsd_fields.push(Field::new(Value::Int32(0)));
-                    }
-                    statsd_fields.push(Field::new(statsd_val));
+                    field_map.push((
+                        target_index.try_into().expect("atom_field_index must fit in usize"),
+                        statsd_val,
+                    ));
                 }
             }
 
@@ -177,6 +195,14 @@ where
                     position: mapping.delivery.parameter_index as i32,
                     value: aidl_val,
                 });
+            }
+        }
+
+        if has_statsd {
+            // Sort the fields by target atom index to ensure they are inserted in order.
+            field_map.sort_by_key(|(idx, _)| *idx);
+            for (_, val) in field_map {
+                statsd_fields.push(Field::new(val));
             }
         }
 
@@ -484,6 +510,83 @@ mod test {
         assert_eq!(
             atom.fields,
             vec![Field::new(Value::Int64(200)), Field::new(Value::Int32(100)),]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generic_call_result_handler_writes_atom_with_calling_uid() -> Result<()> {
+        use crate::config_resolver::{
+            ArgumentDeliveryConfig, ArgumentLocation, ExecutableMethodFileOffsets,
+            MethodDescriptor, ResolvedArgumentConfig, ResolvedInstruction,
+        };
+        use uprobestats_proto::config::uprobestats_config::task::{DeliveryConfig, StatsdConfig};
+
+        let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
+        let mock_bridge = MockIUprobeStatsBridgeService::new();
+        let test_bridge = TestUprobeStatsBridgeService { mock: Arc::new(Mutex::new(mock_bridge)) };
+        let mut handler = GenericCallResultHandler { atom_writer, bridge_service: test_bridge };
+
+        let mut statsd_config = StatsdConfig::new();
+        statsd_config.set_atom_id(915);
+        statsd_config.set_calling_uid_atom_field_index(1);
+        let mut delivery_config = DeliveryConfig::new();
+        delivery_config.statsd_config = protobuf::MessageField::some(statsd_config);
+
+        let task = ResolvedTask {
+            id: 1,
+            duration: Duration::from_secs(0),
+            resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
+            resolved_probes: vec![ResolvedProbe {
+                method_descriptor: MethodDescriptor {
+                    fully_qualified_class_name: "class".to_string(),
+                    method_name: "method".to_string(),
+                    fully_qualified_parameters: vec![],
+                },
+                offsets: ExecutableMethodFileOffsets::default(),
+                bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
+                binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
+                resolved_arguments: vec![ResolvedArgumentConfig {
+                    delivery: ArgumentDeliveryConfig {
+                        parameter_index: 2,
+                        bundle_key: None,
+                        atom_field_index: Some(2),
+                    },
+                    bpf_instruction: ResolvedInstruction {
+                        location: ArgumentLocation::Register(0),
+                        value_type: ValueType::VALUE_TYPE_INT32,
+                        slot_index: 0,
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    },
+                }],
+                generic_delivery_config: Some(delivery_config),
+            }],
+            bpf_maps: HashSet::new(),
+            statsd_logging_config: None,
+        };
+
+        let mut data = GenericCallResult {
+            pc: 0,
+            method_id: 0,
+            error_code: 0,
+            error_context: 0,
+            calling_uid: 10363,
+            _padding: 0,
+            primitive_slots: [0; 6],
+            bytes_slots: empty_bytes_slots(),
+        };
+        data.primitive_slots[0] = 42; // userId
+
+        handler.on_item(&task, &data)?;
+
+        assert_eq!(handler.atom_writer.written.len(), 1);
+        let atom = &handler.atom_writer.written[0];
+        assert_eq!(atom.atom_id, 915);
+        assert_eq!(
+            atom.fields,
+            vec![Field::new(Value::Int32(10363)), Field::new(Value::Int32(42))]
         );
         Ok(())
     }
