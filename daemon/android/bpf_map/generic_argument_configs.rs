@@ -1,9 +1,10 @@
 //! Abstraction for userspace to access the BPF map that stores generic argument configs.
 use protobuf::Enum;
 use uprobestats_bpf_structs::{ArgumentConfigsValue, ArgumentRecordingInstruction};
-use uprobestats_core::bpf_map::BpfMap;
-use uprobestats_core::config_resolver::{
-    ArgumentLocation, ResolvedArgumentConfigs, ResolvedInstruction,
+use uprobestats_core::{
+    bpf_map::BpfMap,
+    bpf_types::InternalBpfMap,
+    config_resolver::{ArgumentLocation, ResolvedArgumentConfigs, ResolvedInstruction},
 };
 use uprobestats_proto::config::uprobestats_config::task::ValueType;
 
@@ -12,12 +13,11 @@ use uprobestats_proto::config::uprobestats_config::task::ValueType;
 pub struct GenericArgumentConfigsBpfMap {}
 
 // SAFETY:
-// - `GenericArgumentConfigsBpfMap` is a struct defined in the given `MAP_PATH`.
-// - `MAP_PATH` is guaranteed to hold keys of type `u64` and values
+// - `GenericArgumentConfigsBpfMap` is a struct defined in the given `MAP`.
+// - `MAP` is guaranteed to hold keys of type `u64` and values
 //   of type `ArgumentConfigsValue`.
 unsafe impl BpfMap for GenericArgumentConfigsBpfMap {
-    const MAP_PATH: &'static str =
-        "/sys/fs/bpf/uprobestats/map_GenericInstrumentationV2_argument_configs";
+    const MAP: InternalBpfMap = InternalBpfMap::GenericInstrumentationV2ArgumentConfigs;
     type K = u64;
     type V = ResolvedArgumentConfigs;
     type CKey = u64;

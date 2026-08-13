@@ -1,13 +1,14 @@
 //! Abstraction for userspace to read/write BPF maps.
+use crate::bpf_types::InternalBpfMap;
 use std::fmt::Debug;
 
 /// Defines the static properties of a BPF map.
 /// # Safety
-///   - There must exist a BPF map at the path represented by `MAP_PATH`
+///   - There must exist a BPF map at the path represented by `MAP`
 ///   - It must hold items with keys of type `CKey` and values of type `CValue`.
 pub unsafe trait BpfMap {
-    /// The path to the BPF map in the BPF file system.
-    const MAP_PATH: &'static str;
+    /// The strongly-typed identifier of the BPF map.
+    const MAP: InternalBpfMap;
     /// The Rust type for the map key.
     type K: Debug;
     /// The Rust type for the map value.

@@ -2,7 +2,7 @@
 
 use std::ffi::{c_char, c_ulong};
 use uprobestats_bpf_bindgen::{BinderCodesBpfMapValue, BinderInterfaceBpfMapKey};
-use uprobestats_core::{bpf_map::BpfMap, string::bytes_as_str};
+use uprobestats_core::{bpf_map::BpfMap, bpf_types::InternalBpfMap, string::bytes_as_str};
 use zerocopy::transmute_ref;
 
 /// A handle to the BPF map that stores binder transaction filters.
@@ -12,11 +12,11 @@ use zerocopy::transmute_ref;
 pub struct BinderInterfaceBpfMap {}
 
 // SAFETY:
-// - `BinderInterfaceBpfMap` is a struct defined in the given `MAP_PATH`.
-// - `MAP_PATH`` is guaranteed to hold keys of type `BinderInterfaceBpfMapKey` and values
+// - `BinderInterfaceBpfMap` is a struct defined in the map represented by `MAP`.
+// - The map is guaranteed to hold keys of type `BinderInterfaceBpfMapKey` and values
 //   of type `BinderCodesBpfMapValue`.
 unsafe impl BpfMap for BinderInterfaceBpfMap {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_Binder_interfaces";
+    const MAP: InternalBpfMap = InternalBpfMap::BinderInterfaces;
     type K = String;
     type V = Vec<c_ulong>;
     type CKey = BinderInterfaceBpfMapKey;
