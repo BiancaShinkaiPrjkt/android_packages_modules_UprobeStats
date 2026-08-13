@@ -24,10 +24,10 @@ pub struct BpfMapAccessor<M> {
 impl<M: BpfMap> BpfMapAccessor<M> {
     /// Creates a new `BpfMapAccessor`.
     ///
-    /// This function opens the BPF map at the path specified by `M::MAP_PATH`
+    /// This function opens the BPF map at the path associated with `M::MAP`
     /// and returns a new `BpfMapAccessor` that can be used to interact with it.
     pub fn new() -> Result<Self> {
-        let handle = bpf_map_open_exclusive_rw(M::MAP_PATH)?;
+        let handle = bpf_map_open_exclusive_rw(M::MAP.path())?;
         Ok(Self { handle, _map: PhantomData })
     }
 

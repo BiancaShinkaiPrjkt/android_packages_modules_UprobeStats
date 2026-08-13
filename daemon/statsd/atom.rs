@@ -26,7 +26,10 @@ fn bpf_program_to_attached_enum(p: BpfProgram) -> uprobe_stats_bpf_attached::Bpf
         BpfProgram::AccessibilityGrantRuntimePermission => {
             ProgAccessibilityUprobeGrantRuntimePermission
         }
-        BpfProgram::BinderExecTransactInternal => ProgBinderUprobeExecTransactInternal,
+        BpfProgram::BinderExecTransactInternal
+        | BpfProgram::GenericInstrumentationV2BinderExecTransactInternal => {
+            ProgBinderUprobeExecTransactInternal
+        }
         BpfProgram::BitmapAllocationActivityPerformStart => {
             ProgBitmapAllocationUprobeActivityPerformStart
         }
@@ -109,7 +112,10 @@ fn bpf_program_to_internal_error_enum(p: BpfProgram) -> InternalErrorBpfProgram 
         BpfProgram::AccessibilityGrantRuntimePermission => {
             ProgAccessibilityUprobeGrantRuntimePermission
         }
-        BpfProgram::BinderExecTransactInternal => ProgBinderUprobeExecTransactInternal,
+        BpfProgram::BinderExecTransactInternal
+        | BpfProgram::GenericInstrumentationV2BinderExecTransactInternal => {
+            ProgBinderUprobeExecTransactInternal
+        }
         BpfProgram::BitmapAllocationActivityPerformStart => {
             ProgBitmapAllocationUprobeActivityPerformStart
         }

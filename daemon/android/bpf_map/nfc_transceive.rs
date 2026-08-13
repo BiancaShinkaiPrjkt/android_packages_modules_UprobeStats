@@ -1,6 +1,6 @@
 //! Abstraction for userspace to access the BPF map that stores NFC thread ID to UID mappings.
 
-use uprobestats_core::bpf_map::BpfMap;
+use uprobestats_core::{bpf_map::BpfMap, bpf_types::InternalBpfMap};
 
 /// A handle to the BPF map that stores NFC thread ID to UID mappings.
 ///
@@ -9,10 +9,10 @@ use uprobestats_core::bpf_map::BpfMap;
 pub struct NfcTransceiveTidToUidBpfMap {}
 
 // SAFETY:
-// - `NfcTransceiveTidToUidBpfMap` is a struct defined in the given `MAP_PATH`.
-// - `MAP_PATH` is guaranteed to hold keys of type `u32` and values of type `i32`.
+// - `NfcTransceiveTidToUidBpfMap` is a struct defined in the map represented by `MAP`.
+// - The map is guaranteed to hold keys of type `u32` and values of type `i32`.
 unsafe impl BpfMap for NfcTransceiveTidToUidBpfMap {
-    const MAP_PATH: &'static str = "/sys/fs/bpf/uprobestats/map_NfcTransceive_tid_to_uid";
+    const MAP: InternalBpfMap = InternalBpfMap::NfcTransceiveTidToUid;
     type K = u32;
     type V = i32;
     type CKey = u32;
