@@ -1,6 +1,6 @@
 //! Task management core functionality
 use crate::atom::{AtomWriter, CodegenAtom, InternalErrorBuilder, UprobeStatsInternalErrorType};
-use crate::bpf_types::{BpfMap, InternalBpfMap};
+use crate::bpf_types::{BpfMap, BpfProgram, InternalBpfMap};
 use crate::config_resolver::{
     ArgumentLocation, InterfaceConfig, ResolvedArgumentConfigs, ResolvedInstruction, ResolvedTask,
 };
@@ -38,7 +38,7 @@ pub trait TaskInterface {
     fn discard_ring_buffer(&mut self, map_path: &str) -> Result<bool>;
 
     /// Creates an empty binder filter map.
-    fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap>;
+    fn create_binder_filter_map(&mut self, bpf_prog: BpfProgram) -> Result<Self::BinderFilterMap>;
 
     /// Adds a filter entry to the map.
     fn add_binder_filter(
@@ -198,6 +198,13 @@ fn drain_internal_maps<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
 
     if uprobestats_flags_rust::generic_instrumentation() {
         if let Err(e) = task_interface
+            .drain_internal_map(InternalBpfMap::GenericInstrumentationV2BinderInterfaces)
+        {
+            error!("Failed to clear GenericV2 Binder map: {:?}", e);
+            success = false;
+        }
+
+        if let Err(e) = task_interface
             .drain_internal_map(InternalBpfMap::GenericInstrumentationV2ArgumentConfigs)
         {
             error!("Failed to clear generic argument configs: {:?}", e);
@@ -303,36 +310,80 @@ fn populate_internal_maps<T: TaskInterface, W: AtomWriter<CodegenAtom>>(
     Ok(())
 }
 
-/// Sets up the BPF map for binder transaction filters.
-///
-/// This function iterates through the resolved probes and, if any of them are for binder
-/// transactions, it creates and populates the necessary BPF map.
+/// Sets up BPF maps for binder transaction filters (both V1 and V2).
 fn setup_binder_filters<T: TaskInterface>(
     task: &ResolvedTask,
     task_interface: &mut T,
 ) -> Result<()> {
-    let mut maybe_map = None;
-    for probe in &task.resolved_probes {
-        if !probe.binder_transaction_filters.is_empty() {
-            let map = if let Some(ref m) = maybe_map {
-                m
-            } else {
-                maybe_map = Some(task_interface.create_binder_filter_map()?);
-                maybe_map.as_ref().unwrap()
-            };
+    setup_v1_binder_filters(task, task_interface)?;
+    setup_v2_binder_filters(task, task_interface)?;
+    Ok(())
+}
 
-            write_binder_transaction_filter_to_bpf_map(
-                &probe.binder_transaction_filters,
-                task_interface,
-                map,
-            )
-            .map_err(|e| {
-                match task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
-                    Ok(()) => anyhow!("Failed to write binder transaction filter to bpf map: {}", e),
-                    Err(drain_err) => anyhow!("Failed to write *and* drain binder interface bpf map. write error: {}, drain error: {}", e, drain_err),
-                }
-            })?;
-        }
+/// Sets up V1 Binder interface filters (Binder.c).
+fn setup_v1_binder_filters<T: TaskInterface>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+) -> Result<()> {
+    let v1_probes: Vec<_> =
+        task.resolved_probes.iter().filter(|p| !p.binder_transaction_filters.is_empty()).collect();
+
+    if v1_probes.is_empty() {
+        return Ok(());
+    }
+
+    let map = task_interface.create_binder_filter_map(BpfProgram::BinderExecTransactInternal)?;
+
+    for probe in v1_probes {
+        write_binder_transaction_filter_to_bpf_map(
+            &probe.binder_transaction_filters,
+            task_interface,
+            &map,
+        )
+        .map_err(|e| {
+            match task_interface.drain_internal_map(InternalBpfMap::BinderInterfaces) {
+                Ok(()) => anyhow!("Failed to write binder transaction filter to bpf map: {}", e),
+                Err(drain_err) => anyhow!(
+                    "Failed to write *and* drain binder interface bpf map. write error: {}, drain error: {}",
+                    e, drain_err
+                ),
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Sets up V2 Generic Instrumentation Binder interface filters (GenericInstrumentationV2.c).
+fn setup_v2_binder_filters<T: TaskInterface>(
+    task: &ResolvedTask,
+    task_interface: &mut T,
+) -> Result<()> {
+    let v2_mappings: Vec<_> =
+        task.resolved_probes.iter().filter_map(|p| p.aidl_method_mapping.as_ref()).collect();
+
+    if v2_mappings.is_empty() {
+        return Ok(());
+    }
+
+    let map = task_interface
+        .create_binder_filter_map(BpfProgram::GenericInstrumentationV2BinderExecTransactInternal)?;
+
+    for mapping in v2_mappings {
+        let descriptor = mapping.interface_descriptor.as_deref().unwrap_or_default();
+        let method_ids = [mapping.transaction_code.unwrap_or(0) as std::ffi::c_ulong];
+
+        task_interface.add_binder_filter(&map, descriptor, &method_ids).map_err(|e| {
+            match task_interface
+                .drain_internal_map(InternalBpfMap::GenericInstrumentationV2BinderInterfaces)
+            {
+                Ok(()) => anyhow!("Failed to write generic binder filter to bpf map: {}", e),
+                Err(drain_err) => anyhow!(
+                    "Failed to write *and* drain generic binder interface bpf map. write error: {}, drain error: {}",
+                    e, drain_err
+                ),
+            }
+        })?;
+        trace!("wrote {descriptor}:{:?} to generic binder interface bpf map", method_ids);
     }
     Ok(())
 }
@@ -356,38 +407,39 @@ fn setup_generic_argument_configs<T: TaskInterface>(
     task_interface: &mut T,
 ) -> Result<()> {
     for probe in &task.resolved_probes {
-        if !probe.resolved_arguments.is_empty() {
-            let method_id = probe.offsets.method_identifier();
-            // Construct the fixed-size array element-by-element on the stack.
-            // Using `std::array::from_fn` avoids the need for mutable variables, loops,
-            // or heap allocations (Vec), and keeps lookup logic unified.
-            let instructions = std::array::from_fn(|i| {
-                probe
-                    .resolved_arguments
-                    .get(i)
-                    .map(|arg| arg.bpf_instruction)
-                    // If less than 6 arguments are specified, populate empty slots with a
-                    // default placeholder. The BPF program ignores slots with VALUE_TYPE_UNKNOWN.
-                    .unwrap_or(ResolvedInstruction {
-                        location: ArgumentLocation::Register(0),
-                        value_type: ValueType::VALUE_TYPE_UNKNOWN,
-                        slot_index: i.try_into().expect("slot index conversion overflow"),
-                        path_length: 0,
-                        field_offsets: [0; 3],
-                    })
-            });
-            let bpf_configs = ResolvedArgumentConfigs { instructions, requires_calling_uid: false };
-
-            task_interface.write_generic_argument_configs(method_id, &bpf_configs).map_err(
-                |e| {
-                    let _ = task_interface.drain_internal_map(
-                        InternalBpfMap::GenericInstrumentationV2ArgumentConfigs,
-                    );
-                    anyhow!("Failed to write generic argument configs to BPF map: {}", e)
-                },
-            )?;
-            trace!("wrote generic argument configs for method {:#x} to bpf map", method_id);
+        if probe.resolved_arguments.is_empty() && probe.aidl_method_mapping.is_none() {
+            continue;
         }
+        let method_id = probe.offsets.method_identifier();
+        // Construct the fixed-size array element-by-element on the stack.
+        // Using `std::array::from_fn` avoids the need for mutable variables, loops,
+        // or heap allocations (Vec), and keeps lookup logic unified.
+        let instructions = std::array::from_fn(|i| {
+            probe
+                .resolved_arguments
+                .get(i)
+                .map(|arg| arg.bpf_instruction)
+                // If less than 6 arguments are specified, populate empty slots with a
+                // default placeholder. The BPF program ignores slots with VALUE_TYPE_UNKNOWN.
+                .unwrap_or(ResolvedInstruction {
+                    location: ArgumentLocation::Register(0),
+                    value_type: ValueType::VALUE_TYPE_UNKNOWN,
+                    slot_index: i.try_into().expect("slot index conversion overflow"),
+                    path_length: 0,
+                    field_offsets: [0; 3],
+                })
+        });
+        let bpf_configs = ResolvedArgumentConfigs {
+            instructions,
+            requires_calling_uid: probe.aidl_method_mapping.is_some(),
+        };
+
+        task_interface.write_generic_argument_configs(method_id, &bpf_configs).map_err(|e| {
+            let _ = task_interface
+                .drain_internal_map(InternalBpfMap::GenericInstrumentationV2ArgumentConfigs);
+            anyhow!("Failed to write generic argument configs to BPF map: {}", e)
+        })?;
+        trace!("wrote generic argument configs for method {:#x} to bpf map", method_id);
     }
     Ok(())
 }
@@ -512,6 +564,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
+    use uprobestats_proto::config::uprobestats_config::task::AidlMethodMapping;
 
     #[derive(Default)]
     struct TestTaskInterface {
@@ -579,7 +632,10 @@ mod tests {
             Ok(true)
         }
 
-        fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap> {
+        fn create_binder_filter_map(
+            &mut self,
+            _bpf_prog: BpfProgram,
+        ) -> Result<Self::BinderFilterMap> {
             Ok(())
         }
 
@@ -613,6 +669,7 @@ mod tests {
                 offsets: ExecutableMethodFileOffsets::default(),
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters: HashMap::new(),
+                aidl_method_mapping: None,
                 resolved_arguments: Vec::new(),
                 generic_delivery_config: None,
             }],
@@ -634,6 +691,7 @@ mod tests {
         let mut expected_maps =
             vec![InternalBpfMap::BinderInterfaces, InternalBpfMap::NfcTransceiveTidToUid];
         if uprobestats_flags_rust::generic_instrumentation() {
+            expected_maps.push(InternalBpfMap::GenericInstrumentationV2BinderInterfaces);
             expected_maps.push(InternalBpfMap::GenericInstrumentationV2ArgumentConfigs);
         }
         let expected_total: Vec<InternalBpfMap> =
@@ -711,6 +769,7 @@ mod tests {
 
     #[test]
     fn binder_filter_cleanup_failure_reports_error() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = create_test_task();
         let mut interface_config = InterfaceConfig::default();
         let method_config = MethodConfig { event_service_config: None, atom_config: None };
@@ -720,7 +779,7 @@ mod tests {
             .insert("foo".to_string(), interface_config);
 
         let mut task_interface =
-            TestTaskInterface { drain_binder_filter_map_successes: Some(3), ..Default::default() };
+            TestTaskInterface { drain_binder_filter_map_successes: Some(4), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
@@ -1108,7 +1167,7 @@ mod tests {
         uprobestats_flags_rust::set_generic_instrumentation(true);
         let task = create_test_task_with_generic_configs();
         let mut task_interface =
-            TestTaskInterface { drain_binder_filter_map_successes: Some(5), ..Default::default() };
+            TestTaskInterface { drain_binder_filter_map_successes: Some(6), ..Default::default() };
         let mut writer = TestAtomWriter::default();
 
         execute(&task, &mut task_interface, &mut writer, mock_poll);
@@ -1232,5 +1291,25 @@ mod tests {
             }
             _ => panic!("Expected UprobeStatsInternalError, got {:?}", written[0]),
         }
+    }
+
+    #[test]
+    fn aidl_method_mapping_setup_v2_binder_filters_and_requires_calling_uid() {
+        let mut task = create_test_task_with_generic_configs();
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping.set_transaction_code(42);
+        task.resolved_probes[0].aidl_method_mapping = Some(mapping);
+        task.resolved_probes[0].bpf_program =
+            BpfProgram::GenericInstrumentationV2BinderExecTransactInternal;
+
+        let mut task_interface = TestTaskInterface::default();
+        let mut writer = TestAtomWriter::default();
+
+        execute(&task, &mut task_interface, &mut writer, mock_poll);
+
+        let method_id = task.resolved_probes[0].offsets.method_identifier();
+        let written_config = task_interface.written_configs.get(&method_id).unwrap();
+        assert!(written_config.requires_calling_uid);
     }
 }

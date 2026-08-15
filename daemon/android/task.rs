@@ -4,7 +4,10 @@ use crate::bpf_map::generic_argument_configs::GenericArgumentConfigsBpfMap;
 use crate::bpf_map::nfc_transceive::NfcTransceiveTidToUidBpfMap;
 use crate::{
     bpf_handler::poll_registry,
-    bpf_map::{BpfMapAccessor, binder_transaction::BinderInterfaceBpfMap},
+    bpf_map::{
+        BpfMapAccessor, binder_transaction::BinderInterfaceBpfMap,
+        binder_transaction::GenericInstrumentationV2BinderInterfaceBpfMap,
+    },
     is_user_build,
     offsets::OffsetResolverImpl,
     process::ProcessResolverImpl,
@@ -18,14 +21,47 @@ use uprobestats_bpf::{
     bpf_ring_buffer_discard,
 };
 use uprobestats_core::atom::{AtomWriter, InternalErrorBuilder, UprobeStatsInternalErrorType};
-use uprobestats_core::bpf_types::InternalBpfMap;
+use uprobestats_core::bpf_types::{BpfProgram, InternalBpfMap};
 use uprobestats_core::config_resolver::{self, ConfigError, ResolvedArgumentConfigs, ResolvedTask};
 use uprobestats_core::task::{TaskInterface, TaskManager};
+
+/// Represents the underlying BPF map for binder filters.
+pub enum AndroidBinderFilterMap {
+    /// Pure binder transactions in Binder.c
+    V1(BpfMapAccessor<BinderInterfaceBpfMap>),
+    /// V2 Generic instrumentation binder transaction filters supporting
+    /// storing a UID in task storage for later lookup.
+    V2(BpfMapAccessor<GenericInstrumentationV2BinderInterfaceBpfMap>),
+}
+
+impl AndroidBinderFilterMap {
+    fn create(bpf_prog: BpfProgram) -> Result<Self> {
+        match bpf_prog {
+            BpfProgram::BinderExecTransactInternal => {
+                Ok(Self::V1(BpfMapAccessor::<BinderInterfaceBpfMap>::new()?))
+            }
+            BpfProgram::GenericInstrumentationV2BinderExecTransactInternal
+            | BpfProgram::GenericInstrumentationV2CallDetail => Ok(Self::V2(BpfMapAccessor::<
+                GenericInstrumentationV2BinderInterfaceBpfMap,
+            >::new()?)),
+            _ => bail!("Unsupported BPF program for binder filter map: {:?}", bpf_prog),
+        }
+    }
+
+    fn put(&self, interface: &str, method_ids: &[c_ulong]) -> Result<()> {
+        let k = interface.to_string();
+        let v = method_ids.to_vec();
+        match self {
+            Self::V1(a) => a.put(&k, &v, UpdateMapElemFlags::Insert),
+            Self::V2(a) => a.put(&k, &v, UpdateMapElemFlags::Insert),
+        }
+    }
+}
 
 struct AndroidTaskInterface;
 impl TaskInterface for AndroidTaskInterface {
     type Fd = BpfUprobeLink;
-    type BinderFilterMap = BpfMapAccessor<BinderInterfaceBpfMap>;
+    type BinderFilterMap = AndroidBinderFilterMap;
 
     fn attach_uprobe(
         &mut self,
@@ -65,8 +101,8 @@ impl TaskInterface for AndroidTaskInterface {
         bpf_ring_buffer_discard(map_path)
     }
 
-    fn create_binder_filter_map(&mut self) -> Result<Self::BinderFilterMap> {
-        BpfMapAccessor::new()
+    fn create_binder_filter_map(&mut self, bpf_prog: BpfProgram) -> Result<Self::BinderFilterMap> {
+        AndroidBinderFilterMap::create(bpf_prog)
     }
 
     fn add_binder_filter(
@@ -75,16 +111,18 @@ impl TaskInterface for AndroidTaskInterface {
         interface: &str,
         method_ids: &[c_ulong],
     ) -> Result<()> {
-        let interface = interface.to_string();
-        let method_ids = method_ids.to_vec();
-        map.put(&interface, &method_ids, UpdateMapElemFlags::Insert)?;
-        Ok(())
+        map.put(interface, method_ids)
     }
 
     fn drain_internal_map(&mut self, map: InternalBpfMap) -> Result<()> {
         match map {
             InternalBpfMap::BinderInterfaces => {
                 let accessor = BpfMapAccessor::<BinderInterfaceBpfMap>::new()?;
+                accessor.drain()?;
+            }
+            InternalBpfMap::GenericInstrumentationV2BinderInterfaces => {
+                let accessor =
+                    BpfMapAccessor::<GenericInstrumentationV2BinderInterfaceBpfMap>::new()?;
                 accessor.drain()?;
             }
             InternalBpfMap::NfcTransceiveTidToUid => {

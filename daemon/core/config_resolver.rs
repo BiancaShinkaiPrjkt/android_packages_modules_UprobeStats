@@ -13,7 +13,7 @@ use uprobestats_proto::config::{
     uprobestats_config::{
         Task,
         task::{
-            ArgumentConfig, DeliveryConfig, InstrumentationConfig, ProbeConfig,
+            AidlMethodMapping, ArgumentConfig, DeliveryConfig, InstrumentationConfig, ProbeConfig,
             StatsdLoggingConfig, TargetProcessSelection, ValueType,
             binder_transaction_filter::method_config,
             binder_transaction_filter::method_config::AtomFieldPosition,
@@ -55,6 +55,8 @@ pub struct ResolvedProbe {
     pub bpf_program: BpfProgram,
     /// Binder transaction filters (if applicable), keyed by binder interface name.
     pub binder_transaction_filters: HashMap<String, InterfaceConfig>,
+    /// Aidl method mapping (if applicable) for V2 Generic Instrumentation programs.
+    pub aidl_method_mapping: Option<AidlMethodMapping>,
     /// Resolved arguments in userspace representation
     pub resolved_arguments: Vec<ResolvedArgumentConfig>,
     /// V2 delivery config (if applicable)
@@ -454,6 +456,9 @@ fn resolve_probes(
                 });
             }
 
+            let aidl_method_mapping = resolve_aidl_method_mapping(&probe, &bpf_program)
+                .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
+
             let binder_transaction_filters =
                 resolve_binder_transaction_filters(&probe, bpf_name)
                     .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?;
@@ -514,11 +519,39 @@ fn resolve_probes(
                 offsets,
                 bpf_program,
                 binder_transaction_filters,
+                aidl_method_mapping,
                 resolved_arguments,
                 generic_delivery_config,
             })
         })
         .collect::<Result<Vec<_>, ConfigError>>()
+}
+
+fn resolve_aidl_method_mapping(
+    probe: &ProbeConfig,
+    bpf_program: &BpfProgram,
+) -> Result<Option<AidlMethodMapping>> {
+    let mapping = probe.aidl_method_mapping.clone().into_option();
+    if let Some(ref m) = mapping {
+        let is_v2 = matches!(
+            bpf_program,
+            BpfProgram::GenericInstrumentationV2CallDetail
+                | BpfProgram::GenericInstrumentationV2BinderExecTransactInternal
+        );
+        ensure!(
+            is_v2,
+            "aidl_method_mapping is only supported for GenericInstrumentationV2 programs"
+        );
+        ensure!(
+            !m.interface_descriptor.as_ref().is_none_or(|s| s.is_empty()),
+            "aidl_method_mapping.interface_descriptor must be non-empty"
+        );
+        ensure!(
+            m.transaction_code.unwrap_or(0) > 0,
+            "aidl_method_mapping.transaction_code must be a positive non-zero integer"
+        );
+    }
+    Ok(mapping)
 }
 
 const BINDER_BPF_PROGRAM_NAME: &str = "prog_Binder_uprobe_exec_transact_internal";
@@ -924,8 +957,8 @@ mod tests {
         uprobestats_config::{
             Task,
             task::{
-                ArgumentConfig, BinderTransactionFilter, JavaObjectConfig, ProbeConfig,
-                StatsdConfig,
+                AidlMethodMapping, ArgumentConfig, BinderTransactionFilter, JavaObjectConfig,
+                ProbeConfig, StatsdConfig,
                 binder_transaction_filter::MethodConfig as ProtoMethodConfig,
                 binder_transaction_filter::method_config::{
                     AtomConfig as ProtoAtomConfig, EventServiceConfig as ProtoEventServiceConfig,
@@ -1919,5 +1952,115 @@ mod tests {
             err
         );
         assert_eq!(err.task_id(), Some(0));
+    }
+
+    #[test]
+    fn test_aidl_method_mapping_success() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_binder_exec_transact_internal",
+            "com.example.Test",
+            "testMethod",
+        );
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping.set_transaction_code(42);
+        probe.aidl_method_mapping = Some(mapping).into();
+        task.probe_configs.push(probe);
+
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_aidl_method_mapping_on_non_v2_program_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_Binder_uprobe_exec_transact_internal",
+            "com.example.Test",
+            "testMethod",
+        );
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping.set_transaction_code(42);
+        probe.aidl_method_mapping = Some(mapping).into();
+        task.probe_configs.push(probe);
+
+        let err = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{:?}", err).contains(
+                "aidl_method_mapping is only supported for GenericInstrumentationV2 programs"
+            ),
+            "Unexpected error: {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_aidl_method_mapping_empty_interface_descriptor_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_binder_exec_transact_internal",
+            "com.example.Test",
+            "testMethod",
+        );
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("".to_string());
+        mapping.set_transaction_code(12);
+        probe.aidl_method_mapping = Some(mapping).into();
+        task.probe_configs.push(probe);
+
+        let err = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+
+        assert!(format!("{:?}", err).contains("must be non-empty"), "Unexpected error: {:?}", err);
+    }
+
+    #[test]
+    fn test_aidl_method_mapping_zero_transaction_code_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_binder_exec_transact_internal",
+            "com.example.Test",
+            "testMethod",
+        );
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor(
+            "android.accessibilityservice.IAccessibilityServiceConnection".to_string(),
+        );
+        mapping.set_transaction_code(0);
+        probe.aidl_method_mapping = Some(mapping).into();
+        task.probe_configs.push(probe);
+
+        let err = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{:?}", err).contains("positive non-zero integer"),
+            "Unexpected error: {:?}",
+            err
+        );
     }
 }

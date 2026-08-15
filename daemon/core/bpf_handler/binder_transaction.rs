@@ -210,6 +210,7 @@ mod test {
                 },
                 bpf_program: BpfProgram::BinderExecTransactInternal,
                 binder_transaction_filters,
+                aidl_method_mapping: None,
                 resolved_arguments: Vec::new(),
                 generic_delivery_config: None,
             }],
