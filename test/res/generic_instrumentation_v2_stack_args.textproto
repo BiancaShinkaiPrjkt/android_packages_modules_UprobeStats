@@ -18,6 +18,13 @@ tasks {
         }
       }
       argument_configs {
+        parameter_index: 9 # String stackStr (9th parameter, stack spilled)
+        atom_field_index: 2 # class_name string field of atom 1018
+        java_object_config {
+          value_type: VALUE_TYPE_STRING
+        }
+      }
+      argument_configs {
         parameter_index: 8 # int stackInt (8th parameter, stack spilled)
         atom_field_index: 3 # new_state int32 field of atom 1018
         java_object_config {
@@ -33,5 +40,5 @@ tasks {
   }
   bpf_maps: "map_GenericInstrumentationV2_call_detail_buf"
   target_process_name: "com.android.uprobestats.testapk"
-  duration_seconds: 5
+  duration_seconds: 10
 }
