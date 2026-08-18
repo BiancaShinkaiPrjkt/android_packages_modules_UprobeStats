@@ -1024,7 +1024,7 @@ mod test {
             data: [0; 128],
         };
         for (i, &b) in b"test".iter().enumerate() {
-            bytes_slot.data[i] = b as i8;
+            bytes_slot.data[i] = b as _;
         }
         data.bytes_slots[0] = bytes_slot;
 
