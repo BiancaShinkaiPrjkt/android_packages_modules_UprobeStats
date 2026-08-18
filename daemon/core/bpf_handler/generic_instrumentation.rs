@@ -7,16 +7,16 @@ use crate::{
     },
     bpf_types::{BpfMap, BpfProgram},
     bridge_service::UprobeStatsBridgeService,
-    config_resolver::ResolvedTask,
+    config_resolver::{ResolvedProbe, ResolvedTask},
     string::{captured_bytes_as_string, captured_bytes_as_vec},
 };
 use anyhow::{Result, anyhow, bail};
 use log::{debug, error, trace};
-use uprobestats_bpf_structs::{CallResult, CallTimestamp, CapturedBytes, GenericCallResult};
+use uprobestats_bpf_structs::{CallResult, CallTimestamp, GenericCallResult};
 use uprobestats_bridge_service_aidl::aidl::com::android::uprobestats::{
     Event::Event, Value::Value as AidlValue,
 };
-use uprobestats_proto::config::uprobestats_config::task::ValueType;
+use uprobestats_proto::config::uprobestats_config::task::{StatsdConfig, ValueType};
 
 const JAVA_ARGUMENT_REGISTER_OFFSET: i32 = 2;
 
@@ -144,45 +144,9 @@ where
             return Ok(());
         };
 
-        let mut statsd_fields = Vec::new();
-        let mut event_service_args = Vec::new();
-        let mut sorted_mappings = probe.resolved_arguments.clone();
-        sorted_mappings.sort_by_key(|m| m.delivery.atom_field_index.unwrap_or(0));
-        let has_statsd = delivery_config.statsd_config.as_ref().is_some();
-        let has_event_service = delivery_config.event_service_config.as_ref().is_some();
-
-        for mapping in sorted_mappings {
-            let value_type = mapping.bpf_instruction.value_type;
-            let slot = mapping.bpf_instruction.slot_index as usize;
-
-            let (statsd_val, aidl_val) = if value_type == ValueType::VALUE_TYPE_STRING
-                || value_type == ValueType::VALUE_TYPE_ARRAY
-            {
-                extract_string_or_array_argument_value(value_type, slot, &data.bytes_slots)?
-            } else {
-                extract_primitive_argument_value(value_type, slot, &data.primitive_slots)?
-            };
-
-            if has_statsd {
-                if let Some(target_index) = mapping.delivery.atom_field_index {
-                    while statsd_fields.len() < (target_index as usize - 1) {
-                        statsd_fields.push(Field::new(Value::Int32(0)));
-                    }
-                    statsd_fields.push(Field::new(statsd_val));
-                }
-            }
-
-            if has_event_service {
-                event_service_args.push(GenericMethodArgumentV1 {
-                    position: mapping.delivery.parameter_index as i32,
-                    value: aidl_val,
-                });
-            }
-        }
-
         if let Some(statsd_config) = delivery_config.statsd_config.as_ref() {
-            if let Some(atom_id) = statsd_config.atom_id {
-                let atom = UnstructuredAtom { atom_id: atom_id.try_into()?, fields: statsd_fields };
+            if let Some(atom) = build_statsd_atom(probe, statsd_config, data)? {
+                let atom_id = atom.atom_id;
                 self.atom_writer.write(atom);
                 debug!("successfully wrote atom id: {atom_id}");
             }
@@ -190,11 +154,7 @@ where
 
         if let Some(event_service_config) = delivery_config.event_service_config.as_ref() {
             let flush = event_service_config.flush.unwrap_or(false);
-            let payload = DynamicInstrumentationPayload::GenericMethodCallV1 {
-                class_name: probe.method_descriptor.fully_qualified_class_name.clone(),
-                method_name: probe.method_descriptor.method_name.clone(),
-                arguments: event_service_args,
-            };
+            let payload = build_bridge_event_payload(probe, data)?;
             let (payload_id, entries) = payload.into_wire_format();
             let service = self.bridge_service.get()?;
             service.enqueueEvent(
@@ -213,63 +173,117 @@ where
     }
 }
 
-fn extract_string_or_array_argument_value(
+fn extract_argument_value(
     value_type: ValueType,
     slot: usize,
-    bytes_slots: &[CapturedBytes],
-) -> Result<(Value, AidlValue)> {
-    let bytes = bytes_slots
-        .get(slot)
-        .ok_or_else(|| anyhow!("Invalid bytes slot index in mapping: {}", slot))?;
-    if value_type == ValueType::VALUE_TYPE_STRING {
-        let s = captured_bytes_as_string(bytes)?;
-        Ok((Value::String(s.clone()), AidlValue::StringValue(s)))
-    } else if value_type == ValueType::VALUE_TYPE_ARRAY {
-        let b = captured_bytes_as_vec(bytes)?;
-        Ok((Value::Bytes(b.clone()), AidlValue::BytesValue(b)))
+    data: &GenericCallResult,
+) -> Result<Value> {
+    if value_type == ValueType::VALUE_TYPE_STRING || value_type == ValueType::VALUE_TYPE_ARRAY {
+        let bytes = data
+            .bytes_slots
+            .get(slot)
+            .ok_or_else(|| anyhow!("Invalid bytes slot index in mapping: {}", slot))?;
+        if value_type == ValueType::VALUE_TYPE_STRING {
+            let s = captured_bytes_as_string(bytes)?;
+            Ok(Value::String(s))
+        } else {
+            let b = captured_bytes_as_vec(bytes)?;
+            Ok(Value::Bytes(b))
+        }
     } else {
-        bail!("Unexpected value type for bytes slot: {:?}", value_type);
+        let raw_value = *data
+            .primitive_slots
+            .get(slot)
+            .ok_or_else(|| anyhow!("Invalid slot index: {}", slot))?;
+        match value_type {
+            ValueType::VALUE_TYPE_BOOL => Ok(Value::Bool(raw_value != 0)),
+            ValueType::VALUE_TYPE_INT32
+            | ValueType::VALUE_TYPE_BYTE
+            | ValueType::VALUE_TYPE_SHORT
+            | ValueType::VALUE_TYPE_CHAR => Ok(Value::Int32(
+                raw_value.try_into().expect("raw_value for Int32 mapping does not fit in i32"),
+            )),
+            ValueType::VALUE_TYPE_INT64 => Ok(Value::Int64(
+                raw_value.try_into().expect("raw_value for Int64 mapping does not fit in i64"),
+            )),
+            _ => bail!("Unsupported value type in mapping: {:?}", value_type),
+        }
     }
 }
 
-fn extract_primitive_argument_value(
-    value_type: ValueType,
-    slot: usize,
-    primitive_slots: &[u64],
-) -> Result<(Value, AidlValue)> {
-    let raw_value =
-        *primitive_slots.get(slot).ok_or_else(|| anyhow!("Invalid slot index: {}", slot))?;
-    let statsd_val = match value_type {
-        ValueType::VALUE_TYPE_BOOL => Value::Bool(raw_value != 0),
-        ValueType::VALUE_TYPE_INT32
-        | ValueType::VALUE_TYPE_BYTE
-        | ValueType::VALUE_TYPE_SHORT
-        | ValueType::VALUE_TYPE_CHAR => Value::Int32(
-            raw_value.try_into().expect("raw_value for Int32 mapping does not fit in i32"),
-        ),
-        ValueType::VALUE_TYPE_INT64 => Value::Int64(
-            raw_value.try_into().expect("raw_value for Int64 mapping does not fit in i64"),
-        ),
-        _ => {
-            bail!("Unsupported value type in mapping: {:?}", value_type);
-        }
+fn convert_to_aidl_value(val: Value) -> AidlValue {
+    match val {
+        Value::Bool(b) => AidlValue::BoolValue(b),
+        Value::Int32(i) => AidlValue::IntValue(i),
+        Value::Int64(i) => AidlValue::LongValue(i),
+        Value::String(s) => AidlValue::StringValue(s),
+        Value::Bytes(b) => AidlValue::BytesValue(b),
+        _ => unreachable!("Values extracted from generic bpf payload are not vectors"),
+    }
+}
+
+fn build_statsd_atom(
+    probe: &ResolvedProbe,
+    statsd_config: &StatsdConfig,
+    data: &GenericCallResult,
+) -> Result<Option<UnstructuredAtom>> {
+    let Some(atom_id) = statsd_config.atom_id else {
+        return Ok(None);
     };
-    let aidl_val = match value_type {
-        ValueType::VALUE_TYPE_BOOL => AidlValue::BoolValue(raw_value != 0),
-        ValueType::VALUE_TYPE_INT32
-        | ValueType::VALUE_TYPE_BYTE
-        | ValueType::VALUE_TYPE_SHORT
-        | ValueType::VALUE_TYPE_CHAR => AidlValue::IntValue(
-            raw_value.try_into().expect("raw_value for Int32 mapping does not fit in i32"),
-        ),
-        ValueType::VALUE_TYPE_INT64 => AidlValue::LongValue(
-            raw_value.try_into().expect("raw_value for Int64 mapping does not fit in i64"),
-        ),
-        _ => {
-            bail!("Unsupported value type in mapping: {:?}", value_type);
+
+    let mut field_map: Vec<(usize, Value)> = Vec::new();
+    if let Some(calling_uid_idx) = statsd_config.calling_uid_atom_field_index {
+        let uid = i32::try_from(data.calling_uid)?;
+        field_map.push((
+            calling_uid_idx.try_into().expect("calling_uid atom field index must fit in usize"),
+            Value::Int32(uid),
+        ));
+    }
+
+    for mapping in &probe.resolved_arguments {
+        if let Some(target_index) = mapping.delivery.atom_field_index {
+            let value_type = mapping.bpf_instruction.value_type;
+            let slot: usize = mapping
+                .bpf_instruction
+                .slot_index
+                .try_into()
+                .expect("slot_index must fit in usize");
+            let statsd_val = extract_argument_value(value_type, slot, data)?;
+            field_map.push((
+                target_index.try_into().expect("atom_field_index must fit in usize"),
+                statsd_val,
+            ));
         }
-    };
-    Ok((statsd_val, aidl_val))
+    }
+
+    field_map.sort_by_key(|(idx, _)| *idx);
+    let fields = field_map.into_iter().map(|(_, val)| Field::new(val)).collect();
+
+    Ok(Some(UnstructuredAtom { atom_id: atom_id.try_into()?, fields }))
+}
+
+fn build_bridge_event_payload(
+    probe: &ResolvedProbe,
+    data: &GenericCallResult,
+) -> Result<DynamicInstrumentationPayload> {
+    let mut arguments = Vec::new();
+    for mapping in &probe.resolved_arguments {
+        let value_type = mapping.bpf_instruction.value_type;
+        let slot: usize =
+            mapping.bpf_instruction.slot_index.try_into().expect("slot_index must fit in usize");
+        let statsd_val = extract_argument_value(value_type, slot, data)?;
+        let aidl_val = convert_to_aidl_value(statsd_val);
+        arguments.push(GenericMethodArgumentV1 {
+            position: mapping.delivery.parameter_index as i32,
+            value: aidl_val,
+        });
+    }
+
+    Ok(DynamicInstrumentationPayload::GenericMethodCallV1 {
+        class_name: probe.method_descriptor.fully_qualified_class_name.clone(),
+        method_name: probe.method_descriptor.method_name.clone(),
+        arguments,
+    })
 }
 
 #[cfg(test)]
@@ -484,6 +498,83 @@ mod test {
         assert_eq!(
             atom.fields,
             vec![Field::new(Value::Int64(200)), Field::new(Value::Int32(100)),]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generic_call_result_handler_writes_atom_with_calling_uid() -> Result<()> {
+        use crate::config_resolver::{
+            ArgumentDeliveryConfig, ArgumentLocation, ExecutableMethodFileOffsets,
+            MethodDescriptor, ResolvedArgumentConfig, ResolvedInstruction,
+        };
+        use uprobestats_proto::config::uprobestats_config::task::{DeliveryConfig, StatsdConfig};
+
+        let atom_writer = TestAtomWriter::<UnstructuredAtom>::default();
+        let mock_bridge = MockIUprobeStatsBridgeService::new();
+        let test_bridge = TestUprobeStatsBridgeService { mock: Arc::new(Mutex::new(mock_bridge)) };
+        let mut handler = GenericCallResultHandler { atom_writer, bridge_service: test_bridge };
+
+        let mut statsd_config = StatsdConfig::new();
+        statsd_config.set_atom_id(915);
+        statsd_config.set_calling_uid_atom_field_index(1);
+        let mut delivery_config = DeliveryConfig::new();
+        delivery_config.statsd_config = protobuf::MessageField::some(statsd_config);
+
+        let task = ResolvedTask {
+            id: 1,
+            duration: Duration::from_secs(0),
+            resolved_process: ResolvedProcess { pid: 0, uid: 0, name: "".to_string() },
+            resolved_probes: vec![ResolvedProbe {
+                method_descriptor: MethodDescriptor {
+                    fully_qualified_class_name: "class".to_string(),
+                    method_name: "method".to_string(),
+                    fully_qualified_parameters: vec![],
+                },
+                offsets: ExecutableMethodFileOffsets::default(),
+                bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
+                binder_transaction_filters: std::collections::HashMap::new(),
+                aidl_method_mapping: None,
+                resolved_arguments: vec![ResolvedArgumentConfig {
+                    delivery: ArgumentDeliveryConfig {
+                        parameter_index: 2,
+                        bundle_key: None,
+                        atom_field_index: Some(2),
+                    },
+                    bpf_instruction: ResolvedInstruction {
+                        location: ArgumentLocation::Register(0),
+                        value_type: ValueType::VALUE_TYPE_INT32,
+                        slot_index: 0,
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    },
+                }],
+                generic_delivery_config: Some(delivery_config),
+            }],
+            bpf_maps: HashSet::new(),
+            statsd_logging_config: None,
+        };
+
+        let mut data = GenericCallResult {
+            pc: 0,
+            method_id: 0,
+            error_code: 0,
+            error_context: 0,
+            calling_uid: 10363,
+            _padding: 0,
+            primitive_slots: [0; 6],
+            bytes_slots: empty_bytes_slots(),
+        };
+        data.primitive_slots[0] = 42; // userId
+
+        handler.on_item(&task, &data)?;
+
+        assert_eq!(handler.atom_writer.written.len(), 1);
+        let atom = &handler.atom_writer.written[0];
+        assert_eq!(atom.atom_id, 915);
+        assert_eq!(
+            atom.fields,
+            vec![Field::new(Value::Int32(10363)), Field::new(Value::Int32(42))]
         );
         Ok(())
     }
@@ -855,6 +946,162 @@ mod test {
         handler.on_item(&task, &data)?;
 
         assert_eq!(handler.atom_writer.written.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn build_statsd_atom_orders_calling_uid_and_arguments() -> Result<()> {
+        use crate::config_resolver::{
+            ArgumentDeliveryConfig, ArgumentLocation, ExecutableMethodFileOffsets,
+            MethodDescriptor, ResolvedArgumentConfig, ResolvedInstruction,
+        };
+        use uprobestats_proto::config::uprobestats_config::task::StatsdConfig;
+
+        let mut statsd_config = StatsdConfig::new();
+        statsd_config.set_atom_id(999);
+        statsd_config.set_calling_uid_atom_field_index(1);
+
+        let probe = ResolvedProbe {
+            method_descriptor: MethodDescriptor {
+                fully_qualified_class_name: "TestClass".to_string(),
+                method_name: "testMethod".to_string(),
+                fully_qualified_parameters: vec![],
+            },
+            offsets: ExecutableMethodFileOffsets::default(),
+            bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
+            binder_transaction_filters: std::collections::HashMap::new(),
+            aidl_method_mapping: None,
+            resolved_arguments: vec![
+                ResolvedArgumentConfig {
+                    delivery: ArgumentDeliveryConfig {
+                        parameter_index: 1,
+                        bundle_key: None,
+                        atom_field_index: Some(2),
+                    },
+                    bpf_instruction: ResolvedInstruction {
+                        location: ArgumentLocation::Register(0),
+                        value_type: ValueType::VALUE_TYPE_INT32,
+                        slot_index: 0,
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    },
+                },
+                ResolvedArgumentConfig {
+                    delivery: ArgumentDeliveryConfig {
+                        parameter_index: 2,
+                        bundle_key: None,
+                        atom_field_index: Some(3),
+                    },
+                    bpf_instruction: ResolvedInstruction {
+                        location: ArgumentLocation::Register(1),
+                        value_type: ValueType::VALUE_TYPE_STRING,
+                        slot_index: 0,
+                        path_length: 0,
+                        field_offsets: [0; 3],
+                    },
+                },
+            ],
+            generic_delivery_config: None,
+        };
+
+        let mut data = GenericCallResult {
+            pc: 0,
+            method_id: 0,
+            error_code: 0,
+            error_context: 0,
+            calling_uid: 1000,
+            _padding: 0,
+            primitive_slots: [0; 6],
+            bytes_slots: empty_bytes_slots(),
+        };
+        data.primitive_slots[0] = 42;
+
+        let mut bytes_slot = CapturedBytes {
+            variant: 1,
+            encoding: 0,
+            length_bytes: 4,
+            element_count: 4,
+            data: [0; 128],
+        };
+        for (i, &b) in b"test".iter().enumerate() {
+            bytes_slot.data[i] = b as i8;
+        }
+        data.bytes_slots[0] = bytes_slot;
+
+        let atom = build_statsd_atom(&probe, &statsd_config, &data)?.expect("atom should be built");
+        assert_eq!(atom.atom_id, 999);
+        assert_eq!(
+            atom.fields,
+            vec![
+                Field::new(Value::Int32(1000)),
+                Field::new(Value::Int32(42)),
+                Field::new(Value::String("test".to_string())),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn build_bridge_event_payload_constructs_generic_payload() -> Result<()> {
+        use crate::config_resolver::{
+            ArgumentDeliveryConfig, ArgumentLocation, ExecutableMethodFileOffsets,
+            MethodDescriptor, ResolvedArgumentConfig, ResolvedInstruction,
+        };
+
+        let probe = ResolvedProbe {
+            method_descriptor: MethodDescriptor {
+                fully_qualified_class_name: "com.example.Service".to_string(),
+                method_name: "doAction".to_string(),
+                fully_qualified_parameters: vec![],
+            },
+            offsets: ExecutableMethodFileOffsets::default(),
+            bpf_program: BpfProgram::GenericInstrumentationV2CallDetail,
+            binder_transaction_filters: std::collections::HashMap::new(),
+            aidl_method_mapping: None,
+            resolved_arguments: vec![ResolvedArgumentConfig {
+                delivery: ArgumentDeliveryConfig {
+                    parameter_index: 1,
+                    bundle_key: None,
+                    atom_field_index: None,
+                },
+                bpf_instruction: ResolvedInstruction {
+                    location: ArgumentLocation::Register(0),
+                    value_type: ValueType::VALUE_TYPE_BOOL,
+                    slot_index: 0,
+                    path_length: 0,
+                    field_offsets: [0; 3],
+                },
+            }],
+            generic_delivery_config: None,
+        };
+
+        let mut data = GenericCallResult {
+            pc: 0,
+            method_id: 0,
+            error_code: 0,
+            error_context: 0,
+            calling_uid: 2000,
+            _padding: 0,
+            primitive_slots: [0; 6],
+            bytes_slots: empty_bytes_slots(),
+        };
+        data.primitive_slots[0] = 1; // true
+
+        let payload = build_bridge_event_payload(&probe, &data)?;
+        match payload {
+            DynamicInstrumentationPayload::GenericMethodCallV1 {
+                class_name,
+                method_name,
+                arguments,
+            } => {
+                assert_eq!(class_name, "com.example.Service");
+                assert_eq!(method_name, "doAction");
+                assert_eq!(arguments.len(), 1);
+                assert_eq!(arguments[0].position, 1);
+                assert!(matches!(arguments[0].value, AidlValue::BoolValue(true)));
+            }
+            _ => panic!("Expected GenericMethodCallV1 payload"),
+        }
         Ok(())
     }
 }

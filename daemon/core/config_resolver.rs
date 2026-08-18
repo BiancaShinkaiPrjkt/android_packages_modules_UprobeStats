@@ -502,9 +502,16 @@ fn resolve_probes(
             })?;
 
             let is_static = probe.is_static.unwrap_or(false);
+            let has_aidl_mapping = aidl_method_mapping.is_some();
             let resolved_arguments = if let Some(config) = probe.instrumentation_config.as_ref() {
-                resolve_instrumentation_config(config, &method_descriptor, is_static, arch)
-                    .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?
+                resolve_instrumentation_config(
+                    config,
+                    &method_descriptor,
+                    is_static,
+                    arch,
+                    has_aidl_mapping,
+                )
+                .map_err(|e| ConfigError::ValidationFailed { task_id: id, error: e })?
             } else {
                 Vec::new()
             };
@@ -879,10 +886,12 @@ fn resolve_instrumentation_config(
     method_descriptor: &MethodDescriptor,
     is_static: bool,
     arch: Arch,
+    has_aidl_method_mapping: bool,
 ) -> Result<Vec<ResolvedArgumentConfig>> {
     let delivery_config = instrumentation_config.delivery_config.as_ref();
     let has_event_service = delivery_config.and_then(|d| d.event_service_config.as_ref()).is_some();
-    let has_statsd = delivery_config.and_then(|d| d.statsd_config.as_ref()).is_some();
+    let statsd_config = delivery_config.and_then(|d| d.statsd_config.as_ref());
+    let has_statsd = statsd_config.is_some();
 
     ensure!(
         has_event_service || has_statsd,
@@ -899,6 +908,37 @@ fn resolve_instrumentation_config(
             validate_argument_config(config, method_descriptor, has_event_service, has_statsd)
         })
         .collect::<Result<Vec<_>>>()?;
+
+    if let Some(statsd) = statsd_config {
+        let mut all_indices = Vec::new();
+        if let Some(calling_uid_idx) = statsd.calling_uid_atom_field_index {
+            ensure!(
+                has_aidl_method_mapping,
+                "calling_uid_atom_field_index requires aidl_method_mapping"
+            );
+            all_indices.push(calling_uid_idx);
+        }
+        for (delivery, _) in &validated_configs {
+            if let Some(atom_field_idx) = delivery.atom_field_index {
+                // The proto defines atom_field_index as int32, though we sometimes treat it as u32.
+                // We convert it to i32 here for a uniform collection type with calling_uid_idx.
+                all_indices
+                    .push(atom_field_idx.try_into().expect("atom_field_index should fit in i32"));
+            }
+        }
+
+        all_indices.sort_unstable();
+
+        for (i, &idx) in all_indices.iter().enumerate() {
+            let expected = (i + 1) as i32;
+            ensure!(
+                idx == expected,
+                "StatsD atom field indices must be strictly contiguous starting from 1 with no duplicates. Expected field index {}, but found {}.",
+                expected,
+                idx
+            );
+        }
+    }
 
     if validated_configs.len() > MAX_PRIMITIVE_SLOTS as usize {
         bail!(
@@ -2062,5 +2102,146 @@ mod tests {
             "Unexpected error: {:?}",
             err
         );
+    }
+
+    #[test]
+    fn test_calling_uid_atom_field_index_success() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        );
+        probe.fully_qualified_parameters = vec!["int".to_string()];
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.app.IActivityManager".to_string());
+        mapping.set_transaction_code(110);
+        probe.aidl_method_mapping = Some(mapping).into();
+
+        let mut inst_config = InstrumentationConfig::new();
+        let mut arg_config = ArgumentConfig::new();
+        arg_config.parameter_index = Some(1);
+        arg_config.atom_field_index = Some(2);
+        inst_config.argument_configs.push(arg_config);
+
+        let mut delivery = DeliveryConfig::new();
+        let mut statsd = StatsdConfig::new();
+        statsd.atom_id = Some(915);
+        statsd.calling_uid_atom_field_index = Some(1);
+        delivery.statsd_config = Some(statsd).into();
+        inst_config.delivery_config = Some(delivery).into();
+        probe.instrumentation_config = Some(inst_config).into();
+
+        task.probe_configs.push(probe);
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_calling_uid_atom_field_index_missing_aidl_mapping_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        );
+        probe.fully_qualified_parameters = vec!["int".to_string()];
+
+        let mut inst_config = InstrumentationConfig::new();
+        let mut delivery = DeliveryConfig::new();
+        let mut statsd = StatsdConfig::new();
+        statsd.atom_id = Some(915);
+        statsd.calling_uid_atom_field_index = Some(1);
+        delivery.statsd_config = Some(statsd).into();
+        inst_config.delivery_config = Some(delivery).into();
+        probe.instrumentation_config = Some(inst_config).into();
+
+        task.probe_configs.push(probe);
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert!(result.is_err());
+        assert_err_contains(result, "calling_uid_atom_field_index requires aidl_method_mapping");
+    }
+
+    #[test]
+    fn test_calling_uid_atom_field_index_collision_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        );
+        probe.fully_qualified_parameters = vec!["int".to_string()];
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.app.IActivityManager".to_string());
+        mapping.set_transaction_code(110);
+        probe.aidl_method_mapping = Some(mapping).into();
+
+        let mut inst_config = InstrumentationConfig::new();
+        let mut arg_config = ArgumentConfig::new();
+        arg_config.parameter_index = Some(1);
+        arg_config.atom_field_index = Some(1);
+        inst_config.argument_configs.push(arg_config);
+
+        let mut delivery = DeliveryConfig::new();
+        let mut statsd = StatsdConfig::new();
+        statsd.atom_id = Some(915);
+        statsd.calling_uid_atom_field_index = Some(1); // Collision with arg_config
+        delivery.statsd_config = Some(statsd).into();
+        inst_config.delivery_config = Some(delivery).into();
+        probe.instrumentation_config = Some(inst_config).into();
+
+        task.probe_configs.push(probe);
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert!(result.is_err());
+        assert_err_contains(result, "strictly contiguous");
+    }
+
+    #[test]
+    fn test_calling_uid_atom_field_index_zero_fails() {
+        let mut task = make_task(10);
+        let mut probe = make_probe(
+            "prog_GenericInstrumentationV2_uprobe_call_detail",
+            "com.example.Test",
+            "testMethod",
+        );
+        probe.fully_qualified_parameters = vec!["int".to_string()];
+        let mut mapping = AidlMethodMapping::new();
+        mapping.set_interface_descriptor("android.app.IActivityManager".to_string());
+        mapping.set_transaction_code(110);
+        probe.aidl_method_mapping = Some(mapping).into();
+
+        let mut inst_config = InstrumentationConfig::new();
+        let mut delivery = DeliveryConfig::new();
+        let mut statsd = StatsdConfig::new();
+        statsd.atom_id = Some(915);
+        statsd.calling_uid_atom_field_index = Some(0); // Zero index is invalid
+        delivery.statsd_config = Some(statsd).into();
+        inst_config.delivery_config = Some(delivery).into();
+        probe.instrumentation_config = Some(inst_config).into();
+
+        task.probe_configs.push(probe);
+        let result = resolve_single_task(
+            &task,
+            1,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        );
+        assert!(result.is_err());
+        assert_err_contains(result, "strictly contiguous");
     }
 }

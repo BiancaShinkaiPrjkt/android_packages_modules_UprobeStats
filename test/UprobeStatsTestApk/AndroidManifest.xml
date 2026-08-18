@@ -12,6 +12,7 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
         package="com.android.uprobestats.testapk">
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES"/>
     <application>
         <activity android:name=".InstrumentationTestActivity"
              android:exported="true"
