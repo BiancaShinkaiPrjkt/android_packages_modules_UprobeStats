@@ -326,7 +326,8 @@ pub fn resolve_config(
     }
 
     let task = &config.tasks[0];
-    let id = task.task_id.unwrap_or(0);
+    let statsd_subscription_id = config.statsd_metadata.as_ref().and_then(|m| m.subscription_id);
+    let id = task.task_id.or(statsd_subscription_id).unwrap_or(0);
 
     // Check guardrails.
     // We assume offsets_api_enabled is true, as the daemon always uses the offsets API now.
@@ -995,7 +996,7 @@ mod tests {
     use uprobestats_proto::config::{
         UprobestatsConfig,
         uprobestats_config::{
-            Task,
+            StatsdUprobeMetadata, Task,
             task::{
                 AidlMethodMapping, ArgumentConfig, BinderTransactionFilter, JavaObjectConfig,
                 ProbeConfig, StatsdConfig,
@@ -2243,5 +2244,68 @@ mod tests {
         );
         assert!(result.is_err());
         assert_err_contains(result, "strictly contiguous");
+    }
+
+    #[test]
+    fn resolve_config_with_task_id_overrides_statsd_metadata() {
+        let mut config = UprobestatsConfig::new();
+        let mut task = make_task(10);
+        task.task_id = Some(99);
+        task.probe_configs.push(default_probe());
+        config.tasks.push(task);
+
+        let mut metadata = StatsdUprobeMetadata::new();
+        metadata.subscription_id = Some(12345);
+        config.statsd_metadata = Some(metadata).into();
+
+        let resolved = resolve_config(
+            &config.write_to_bytes().unwrap(),
+            false,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap();
+
+        assert_eq!(resolved.id, 99);
+    }
+
+    #[test]
+    fn resolve_config_without_task_id_uses_statsd_metadata() {
+        let mut config = UprobestatsConfig::new();
+        let mut task = make_task(10);
+        task.probe_configs.push(default_probe());
+        config.tasks.push(task);
+
+        let mut metadata = StatsdUprobeMetadata::new();
+        metadata.subscription_id = Some(12345);
+        config.statsd_metadata = Some(metadata).into();
+
+        let resolved = resolve_config(
+            &config.write_to_bytes().unwrap(),
+            false,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap();
+
+        assert_eq!(resolved.id, 12345);
+    }
+
+    #[test]
+    fn resolve_config_without_task_id_and_without_statsd_metadata_defaults_to_zero() {
+        let mut config = UprobestatsConfig::new();
+        let mut task = make_task(10);
+        task.probe_configs.push(default_probe());
+        config.tasks.push(task);
+
+        let resolved = resolve_config(
+            &config.write_to_bytes().unwrap(),
+            false,
+            &MockProcessResolver::success(),
+            &MockOffsetResolver::success(),
+        )
+        .unwrap();
+
+        assert_eq!(resolved.id, 0);
     }
 }
