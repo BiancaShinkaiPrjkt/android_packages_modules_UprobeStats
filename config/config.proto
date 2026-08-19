@@ -239,4 +239,12 @@ message UprobestatsConfig {
   }
 
   repeated Task tasks = 1;
+
+  // Metadata provided by StatsD when triggering UprobeStats configs.
+  message StatsdUprobeMetadata {
+    // The StatsD subscription ID associated with this config.
+    optional int64 subscription_id = 1;
+  }
+  // Optional metadata from StatsD.
+  optional StatsdUprobeMetadata statsd_metadata = 2;
 }
