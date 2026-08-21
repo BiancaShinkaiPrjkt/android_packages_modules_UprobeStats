@@ -358,20 +358,22 @@ fn setup_v2_binder_filters<T: TaskInterface>(
     task: &ResolvedTask,
     task_interface: &mut T,
 ) -> Result<()> {
-    let v2_mappings: Vec<_> =
-        task.resolved_probes.iter().filter_map(|p| p.aidl_method_mapping.as_ref()).collect();
+    let mut grouped_mappings: HashMap<&str, HashSet<c_ulong>> = HashMap::new();
+    for mapping in task.resolved_probes.iter().filter_map(|p| p.aidl_method_mapping.as_ref()) {
+        let descriptor = mapping.interface_descriptor.as_deref().unwrap_or_default();
+        let code = mapping.transaction_code.unwrap_or(0) as c_ulong;
+        grouped_mappings.entry(descriptor).or_default().insert(code);
+    }
 
-    if v2_mappings.is_empty() {
+    if grouped_mappings.is_empty() {
         return Ok(());
     }
 
     let map = task_interface
         .create_binder_filter_map(BpfProgram::GenericInstrumentationV2BinderExecTransactInternal)?;
 
-    for mapping in v2_mappings {
-        let descriptor = mapping.interface_descriptor.as_deref().unwrap_or_default();
-        let method_ids = [mapping.transaction_code.unwrap_or(0) as std::ffi::c_ulong];
-
+    for (descriptor, method_set) in grouped_mappings {
+        let method_ids: Vec<c_ulong> = method_set.into_iter().collect();
         task_interface.add_binder_filter(&map, descriptor, &method_ids).map_err(|e| {
             match task_interface
                 .drain_internal_map(InternalBpfMap::GenericInstrumentationV2BinderInterfaces)
@@ -1311,5 +1313,36 @@ mod tests {
         let method_id = task.resolved_probes[0].offsets.method_identifier();
         let written_config = task_interface.written_configs.get(&method_id).unwrap();
         assert!(written_config.requires_calling_uid);
+    }
+
+    #[test]
+    fn aidl_method_mapping_multiple_methods_same_interface_grouped() {
+        let mut task = create_test_task_with_generic_configs();
+        let mut mapping1 = AidlMethodMapping::new();
+        mapping1.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping1.set_transaction_code(42);
+        task.resolved_probes[0].aidl_method_mapping = Some(mapping1);
+
+        let mut probe2 = task.resolved_probes[0].clone();
+        let mut mapping2 = AidlMethodMapping::new();
+        mapping2.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping2.set_transaction_code(43);
+        probe2.aidl_method_mapping = Some(mapping2);
+        task.resolved_probes.push(probe2);
+
+        let mut probe3 = task.resolved_probes[0].clone();
+        let mut mapping3 = AidlMethodMapping::new();
+        mapping3.set_interface_descriptor("android.example.IFoo".to_string());
+        mapping3.set_transaction_code(42);
+        probe3.aidl_method_mapping = Some(mapping3);
+        task.resolved_probes.push(probe3);
+
+        let mut task_interface = TestTaskInterface::default();
+        let res = setup_v2_binder_filters(&task, &mut task_interface);
+        assert!(res.is_ok());
+        let filters = task_interface.mock_map_content.get("android.example.IFoo").unwrap();
+        assert_eq!(filters.len(), 2);
+        assert!(filters.contains(&42));
+        assert!(filters.contains(&43));
     }
 }
