@@ -2107,6 +2107,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_success() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2145,6 +2146,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_missing_aidl_mapping_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2175,6 +2177,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_collision_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2214,6 +2217,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_zero_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
