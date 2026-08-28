@@ -180,7 +180,7 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
                 List.of(
                         "test_updateDeviceIdleTempAllowlist.textproto",
                         "test_bss_setBatteryState_artApi.textproto",
-                        "disruptive_app.textproto",
+                        mUprobeStatsTestRule.getDisruptiveAppConfig(),
                         "runtime_permission.textproto",
                         "binder.textproto");
 
