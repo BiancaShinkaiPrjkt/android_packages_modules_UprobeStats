@@ -675,10 +675,9 @@ fn is_bpf_program_enabled(bpf_prog: &BpfProgram) -> bool {
         | BpfProgram::KeepAliveReleaseWakeLockInternal => {
             uprobestats_flags_rust::keepalive_wakelock_abuse()
         }
-        BpfProgram::NfcTransceive | BpfProgram::NfcTransceiveBinderExecTransactInternal => {
-            uprobestats_flags_rust::nfc_transceive()
-        }
-        BpfProgram::ProcessManagementSetUidTempAllowlistState
+        BpfProgram::NfcTransceive
+        | BpfProgram::NfcTransceiveBinderExecTransactInternal
+        | BpfProgram::ProcessManagementSetUidTempAllowlistState
         | BpfProgram::ProcessManagementUpdateDeviceIdleTempAllowlist
         | BpfProgram::GenericInstrumentationCallDetail
         | BpfProgram::GenericInstrumentationCallTimestamp => true,
@@ -705,8 +704,8 @@ fn is_bpf_map_enabled(bpf_map: &BpfMap) -> bool {
                 || uprobestats_flags_rust::screenshot_abuse_tracking()
         }
         BpfMap::KeepAliveOutputBuf => uprobestats_flags_rust::keepalive_wakelock_abuse(),
-        BpfMap::NfcTransceiveOutputBuf => uprobestats_flags_rust::nfc_transceive(),
-        BpfMap::ProcessManagementSetUidTempAllowlistStateRecords
+        BpfMap::NfcTransceiveOutputBuf
+        | BpfMap::ProcessManagementSetUidTempAllowlistStateRecords
         | BpfMap::ProcessManagementUpdateDeviceIdleTempAllowlistRecords
         | BpfMap::GenericInstrumentationCallDetailBuf
         | BpfMap::GenericInstrumentationCallTimestampBuf => true,
@@ -2107,6 +2106,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_success() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2145,6 +2145,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_missing_aidl_mapping_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2175,6 +2176,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_collision_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
@@ -2214,6 +2216,7 @@ mod tests {
 
     #[test]
     fn test_calling_uid_atom_field_index_zero_fails() {
+        uprobestats_flags_rust::set_generic_instrumentation(true);
         let mut task = make_task(10);
         let mut probe = make_probe(
             "prog_GenericInstrumentationV2_uprobe_call_detail",
