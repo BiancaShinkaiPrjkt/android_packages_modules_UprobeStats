@@ -24,13 +24,6 @@ flag {
 }
 
 flag {
-    name: "nfc_transceive"
-    namespace: "responsible_apis"
-    description: "Whether to enable NFC transceive instrumentation"
-    bug: "484768588"
-}
-
-flag {
     name: "screenshot_abuse_tracking"
     namespace: "responsible_apis"
     description: "Whether to enable tracking of accessibility screenshot abuse"
