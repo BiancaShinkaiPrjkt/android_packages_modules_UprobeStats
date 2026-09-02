@@ -250,7 +250,7 @@ public class UprobeStatsTestRule implements TestRule {
             UprobestatsConfig.Builder configBuilder = UprobestatsConfig.newBuilder();
             TextFormat.getParser().merge(textProto, configBuilder);
             configBuilder.getTasksBuilder(0).setTaskId(taskIds.get(i));
-            configBuilder.getTasksBuilder(0).setDurationSeconds(30);
+            configBuilder.getTasksBuilder(0).setDurationSeconds(60);
             configs.add(configBuilder.build());
         }
 
