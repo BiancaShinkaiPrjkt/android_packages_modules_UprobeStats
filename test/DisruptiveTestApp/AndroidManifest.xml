@@ -13,6 +13,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
         package="com.android.uprobestats.disruptive">
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <uses-permission android:name="android.permission.DYNAMIC_INSTRUMENTATION" />
     <application>
         <activity android:name=".TestActivity" android:exported="true" />
         <activity android:name=".TestLauncherActivity" android:exported="true">
@@ -22,5 +23,11 @@
             </intent-filter>
         </activity>
         <service android:name=".TestService" />
+        <receiver android:name=".MethodSignatureReceiver"
+             android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.uprobestats.disruptive.CHECK_BIND_SERVICE"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

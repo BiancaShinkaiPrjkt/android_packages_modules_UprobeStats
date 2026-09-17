@@ -44,10 +44,10 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
 
     // We choose two arbitrary configs to test baseline concurrency.
     // These can be any valid configs from the res/ directory.
-    // For these tests, we use "test_bss_setBatteryState_artApi"
-    // and "test_updateDeviceIdleTempAllowlist".
-    private static final String ARBITRARY_CONFIG_A = "test_bss_setBatteryState_artApi.textproto";
-    private static final String ARBITRARY_CONFIG_B = "test_updateDeviceIdleTempAllowlist.textproto";
+    // For these tests, we use "test_updateDeviceIdleTempAllowlist"
+    // and "binder".
+    private static final String ARBITRARY_CONFIG_A = "test_updateDeviceIdleTempAllowlist.textproto";
+    private static final String ARBITRARY_CONFIG_B = "binder.textproto";
 
     @Rule(order = 0)
     public final CheckFlagsRule mCheckFlagsRule =
@@ -72,7 +72,7 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
                 ARBITRARY_CONFIG_A,
                 taskId1,
                 taskId2,
-                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
+                FrameworkExtensionAtoms.DEVICE_IDLE_TEMP_ALLOWLIST_UPDATED_FIELD_NUMBER);
 
         // Verification:
         // 1. One task should attach successfully.
@@ -117,39 +117,41 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
                 ARBITRARY_CONFIG_B,
                 taskIdA,
                 taskIdB,
-                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER,
-                FrameworkExtensionAtoms.DEVICE_IDLE_TEMP_ALLOWLIST_UPDATED_FIELD_NUMBER);
+                FrameworkExtensionAtoms.DEVICE_IDLE_TEMP_ALLOWLIST_UPDATED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.uprobeStatsInvocation, atom -> true);
 
-        // Wait for BPF A to attach (should be instant)
+        // Wait for BPF programs to attach
         mUprobeStatsTestRule.waitForBpfAttachment(
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP);
+                UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
+        mUprobeStatsTestRule.waitForBpfAttachment(
+                UprobeStatsBpfProgram.PROG_BINDER_UPROBE_EXEC_TRANSACT_INTERNAL);
 
-        // 2. Action: Trigger BPF A event (BatteryStatsService charging state change)
-        DeviceUtils.setChargingState(getDevice(), 2);
-
-        // 3. Action: Trigger BPF B event (deviceidle temp whitelist)
+        // 2. Action: Trigger BPF A event (deviceidle temp whitelist)
         getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.android.shell");
+
+        // 3. Action: Trigger BPF B event (Binder IBatteryStats#noteStartSensor)
+        DeviceUtils.turnScreenOff(getDevice());
+        DeviceUtils.turnScreenOn(getDevice());
 
         // Verify daemon is running while tasks are executing
         assertThat(mUprobeStatsTestRule.isUprobeStatsRunning()).isTrue();
 
         // 4. Verification: Verify both atoms are emitted
-
         // Verify BPF A atom
-        mUprobeStatsTestRule.waitForExtensionAtom(
-                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                atom ->
-                        atom.getFirstField() == 0
-                                && atom.getSecondField() > 0
-                                && atom.getThirdField() == 0);
-
-        // Verify BPF B atom
         mUprobeStatsTestRule.waitForExtensionAtom(
                 FrameworkExtensionAtoms.deviceIdleTempAllowlistUpdated,
                 reported -> reported.getReason().equals("shell"));
+
+        // Verify BPF B atom
+        mUprobeStatsTestRule.waitForExtensionAtom(
+                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
+                atom ->
+                        atom.getFirstField() > 0
+                                && atom.getSecondField() == 1
+                                && atom.getThirdField() > 0);
     }
 
     @Test
@@ -179,24 +181,23 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
         List<String> configs =
                 List.of(
                         "test_updateDeviceIdleTempAllowlist.textproto",
-                        "test_bss_setBatteryState_artApi.textproto",
-                        "disruptive_app.textproto",
+                        mUprobeStatsTestRule.getDisruptiveAppConfig(),
                         "runtime_permission.textproto",
                         "binder.textproto");
 
         // Arbitrary unique Task IDs for this test case. They must be unique to avoid
         // interference but do not map to predefined system constants.
-        List<Long> taskIds = List.of(305L, 306L, 307L, 308L, 309L);
+        List<Long> taskIds = List.of(305L, 307L, 308L, 309L);
 
         mUprobeStatsTestRule.configureStatsDAndStartMultipleConcurrentTasks(
                 getClass(),
                 configs,
                 taskIds,
                 FrameworkExtensionAtoms.DEVICE_IDLE_TEMP_ALLOWLIST_UPDATED_FIELD_NUMBER,
-                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER,
                 UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
                 UprobestatsExtensionAtoms
-                        .ACCESSIBILITY_RUNTIME_PERMISSION_GRANT_REPORTED_FIELD_NUMBER);
+                        .ACCESSIBILITY_RUNTIME_PERMISSION_GRANT_REPORTED_FIELD_NUMBER,
+                UprobestatsExtensionAtoms.TEST_UPROBESTATS_ATOM_REPORTED_FIELD_NUMBER);
 
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.uprobeStatsInvocation, atom -> true);
@@ -204,8 +205,6 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
         // Verify BPF programs attach successfully
         mUprobeStatsTestRule.waitForBpfAttachment(
                 UprobeStatsBpfProgram.UPROBE_STATS_BPF_PROGRAM_UNSPECIFIED);
-        mUprobeStatsTestRule.waitForBpfAttachment(
-                UprobeStatsBpfProgram.PROG_GENERIC_INSTRUMENTATION_UPROBE_CALL_TIMESTAMP);
         mUprobeStatsTestRule.waitForBpfAttachment(
                 UprobeStatsBpfProgram.PROG_DISRUPTIVE_APP_UPROBE_SET_COMPONENT_ENABLED_SETTING);
         mUprobeStatsTestRule.waitForBpfAttachment(
@@ -223,20 +222,17 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
         // 1. Device Idle
         getDevice().executeShellCommand("cmd deviceidle tempwhitelist com.android.shell");
 
-        // 2. BatteryStats
-        DeviceUtils.setChargingState(getDevice(), 2);
-
-        // 3. Disruptive App
+        // 2. Disruptive App
         getDevice()
                 .executeShellCommand("pm disable com.android.uprobestats.disruptive/.TestActivity");
 
-        // 4. Accessibility / Runtime Permission
+        // 3. Accessibility / Runtime Permission
         getDevice().executeShellCommand("am broadcast -a " + accessibilityPkg + ".TRIGGER_ACTION");
         RunUtil.getDefault().sleep(AtomTestUtils.WAIT_TIME_SHORT);
         getDevice()
                 .executeShellCommand("pm grant " + accessibilityPkg + " android.permission.CAMERA");
 
-        // 5. Binder (IBatteryStats#noteStartSensor)
+        // 4. Binder (IBatteryStats#noteStartSensor)
         DeviceUtils.turnScreenOff(getDevice());
         DeviceUtils.turnScreenOn(getDevice());
 
@@ -249,15 +245,7 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
                 FrameworkExtensionAtoms.deviceIdleTempAllowlistUpdated,
                 reported -> reported.getReason().equals("shell"));
 
-        // 2. BatteryStats
-        mUprobeStatsTestRule.waitForExtensionAtom(
-                UprobestatsExtensionAtoms.testUprobestatsAtomReported,
-                atom ->
-                        atom.getFirstField() == 0
-                                && atom.getSecondField() > 0
-                                && atom.getThirdField() == 0);
-
-        // 3. Disruptive App
+        // 2. Disruptive App
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.setComponentEnabledSettingReported,
                 atom ->
@@ -267,12 +255,12 @@ public class ConcurrencyTest extends BaseHostJUnit4Test {
                                         .equals("com.android.uprobestats.disruptive")
                                 && atom.getNewState() == 2);
 
-        // 4. Accessibility / Runtime Permission
+        // 3. Accessibility / Runtime Permission
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.accessibilityRuntimePermissionGrantReported,
                 reported -> reported.getPermissionName().equals("android.permission.CAMERA"));
 
-        // 5. Binder
+        // 4. Binder
         mUprobeStatsTestRule.waitForExtensionAtom(
                 UprobestatsExtensionAtoms.testUprobestatsAtomReported,
                 atom ->

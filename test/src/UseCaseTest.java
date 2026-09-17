@@ -64,7 +64,7 @@ public class UseCaseTest extends BaseHostJUnit4Test {
     private static final String BITMAP_ALLOCATION_SNAPSHOT_CONFIG = "bitmap_snapshot.textproto";
     private static final String BITMAP_TESTAPP_PACKAGE_NAME = "com.android.uprobestats.bitmap";
     private static final String WAKELOCK_TEST_APP_PACKAGE = "com.android.uprobestats.wakelock";
-    private static final String TEST_MALWARE_SIGNAL_CONFIG = "disruptive_app.textproto";
+
 
     /**
      * Stores the original system_server compiler filter before we force 'speed' compilation so we
@@ -302,7 +302,7 @@ public class UseCaseTest extends BaseHostJUnit4Test {
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
-                TEST_MALWARE_SIGNAL_CONFIG,
+                mUprobeStatsTestRule.getDisruptiveAppConfig(),
                 UprobestatsExtensionAtoms.SET_COMPONENT_ENABLED_SETTING_REPORTED_FIELD_NUMBER,
                 UprobestatsExtensionAtoms.BIND_SERVICE_LOCKED_WITH_BAL_FLAGS_REPORTED_FIELD_NUMBER,
                 UprobestatsExtensionAtoms.DISABLED_LAUNCHER_ACTIVITY_UIDS_REPORTED_FIELD_NUMBER,
@@ -409,12 +409,14 @@ public class UseCaseTest extends BaseHostJUnit4Test {
 
         final String utf16Action = "テスト文字列🚀";
 
-        // Ensure the target app is not running
+        // Ensure the target app is not running and TestActivity is enabled
         getDevice().executeShellCommand("am force-stop com.android.uprobestats.disruptive");
+        getDevice()
+                .executeShellCommand("pm enable com.android.uprobestats.disruptive/.TestActivity");
 
         mUprobeStatsTestRule.configureStatsDAndStartUprobeStats(
                 getClass(),
-                TEST_MALWARE_SIGNAL_CONFIG,
+                mUprobeStatsTestRule.getDisruptiveAppConfig(),
                 UprobestatsExtensionAtoms.BIND_SERVICE_LOCKED_WITH_BAL_FLAGS_REPORTED_FIELD_NUMBER);
 
         mUprobeStatsTestRule.waitForBpfAttachment(

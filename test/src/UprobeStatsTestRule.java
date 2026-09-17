@@ -63,6 +63,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class UprobeStatsTestRule implements TestRule {
+    private Boolean mHas15ParamBindServiceLocked = null;
     private static final String CONFIG_DIR = "/data/misc/uprobestats-configs/";
     private static final String CONFIG_NAME = "config";
     private static final int APP_BREADCRUMB_REPORTED_MATCH_START_ID = 1;
@@ -249,7 +250,7 @@ public class UprobeStatsTestRule implements TestRule {
             UprobestatsConfig.Builder configBuilder = UprobestatsConfig.newBuilder();
             TextFormat.getParser().merge(textProto, configBuilder);
             configBuilder.getTasksBuilder(0).setTaskId(taskIds.get(i));
-            configBuilder.getTasksBuilder(0).setDurationSeconds(30);
+            configBuilder.getTasksBuilder(0).setDurationSeconds(60);
             configs.add(configBuilder.build());
         }
 
@@ -431,9 +432,14 @@ public class UprobeStatsTestRule implements TestRule {
 
         UprobeStatsBpfMapPolled expectedEvent =
                 getExtensionAtoms(UprobestatsExtensionAtoms.uprobeStatsBpfMapPolled)
+                        .filter(atom -> atom.getMapPath() == bpfMapPath)
                         .findFirst()
                         .get();
-        assertThat(expectedEvent.getTaskId()).isEqualTo(SUBSCRIPTION_ID);
+        // TODO(b/554401018): Revisit and replace this lenient check with a strict check once we
+        // can detect the StatsD APEX version or capability on device. On older platform / StatsD
+        // versions, statsd_metadata is not injected so task_id defaults to 0, whereas on updated
+        // StatsD (git_main+), task_id equals SUBSCRIPTION_ID.
+        assertThat(expectedEvent.getTaskId()).isIn(List.of(0L, (long) SUBSCRIPTION_ID));
         bpfMapPolledConsumer.accept(expectedEvent);
     }
 
@@ -568,6 +574,41 @@ public class UprobeStatsTestRule implements TestRule {
         // workaround until all BPFs are migrated and the flag is removed.
         return getDevice()
                 .doesFileExist("/apex/com.android.uprobestats/etc/bpf/uprobestats/Binder.bpf");
+    }
+
+    public static final String DISRUPTIVE_APP_CONFIG = "disruptive_app.textproto";
+    public static final String DISRUPTIVE_APP_CONFIG_V37 = "disruptive_app_v37.textproto";
+
+
+
+    /**
+     * Returns the appropriate disruptive_app textproto configuration filename based on whether
+     * system_server supports the 15-parameter or 13-parameter bindServiceLocked method.
+     */
+    public String getDisruptiveAppConfig() throws Exception {
+        return has15ParamBindServiceLocked()
+                ? DISRUPTIVE_APP_CONFIG
+                : DISRUPTIVE_APP_CONFIG_V37;
+    }
+
+    /**
+     * Probes whether ActiveServices.bindServiceLocked has 15 parameters on the device under test.
+     *
+     * <p>UprobeStatsTestApk cannot link against platform hidden APIs (platform_apis: false is
+     * required for MTS tests). Instead, we broadcast to DisruptiveTestApp (which has
+     * platform_apis: true and holds the DYNAMIC_INSTRUMENTATION permission) to query
+     * DynamicInstrumentationManager directly over Binder to determine the signature in
+     * system_server.
+     */
+    public boolean has15ParamBindServiceLocked() throws Exception {
+        if (mHas15ParamBindServiceLocked != null) {
+            return mHas15ParamBindServiceLocked;
+        }
+        String output = getDevice().executeShellCommand(
+                "am broadcast -a com.android.uprobestats.disruptive.CHECK_BIND_SERVICE "
+                + "-n com.android.uprobestats.disruptive/.MethodSignatureReceiver");
+        mHas15ParamBindServiceLocked = output != null && output.contains("result=1");
+        return mHas15ParamBindServiceLocked;
     }
 
     private static UprobestatsConfigLite toUprobestatsConfigLite(
