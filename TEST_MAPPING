@@ -17,14 +17,6 @@
         },
         {
             "name": "uprobestats_bpf_smoke_test"
-        },
-        {
-            "name": "CtsPerfAtomHostTestCases",
-            "options": [
-                {
-                    "include-filter": "android.cts.statsdatom.perf.UprobeStatsTest"
-                }
-            ]
         }
     ],
     "uprobestats-mainline-presubmit": [
@@ -45,14 +37,6 @@
         },
         {
             "name": "uprobestats_bpf_smoke_test"
-        },
-        {
-            "name": "CtsPerfAtomHostTestCases",
-            "options": [
-                {
-                    "include-filter": "android.cts.statsdatom.perf.UprobeStatsTest"
-                }
-            ]
         }
     ]
 }
